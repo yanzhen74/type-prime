@@ -199,31 +199,51 @@
 
 **操作与开火**
 
-- **移动**：裸方向键 ↑↓←→ 持续移动（按住即走，四方向不可斜向）；需新增「按住键状态集合」输入通道（`tank-controls.ts`），TypingEngine 不提供持续状态；必须 `preventDefault()` 防滚动 + 排除修饰键 + 仅扩展面板激活时生效。
-- **开火**：**每输入一个字符发射一发炮弹**（含打错的哑弹），不设在场数量上限与冷却，密度靠对象池 + 炮弹寿命控制（这样才可能与敌方互轰）。
-- **词长 = 坦克血量**：每个正确字符炮弹造 1 点伤害，输完即击毁；装甲坦克配长词、普通坦克配短词；血条按层显示（沿用僵尸大战口径）。
-- **打错字符**：发射灰色哑弹（零伤害、不降级、不影响生存），仅计入错误字符统计并重置当前词进度——即「**无惩罚，仅统计**」。
+- **移动**：裸方向键 ↑↓←→ 持续移动（按住即走，四方向不可斜向）；**炮口朝向 = 移动朝向**（转向即瞄准）；需新增「按住键状态集合」输入通道（`tank-controls.ts`），TypingEngine 不提供持续状态；必须 `preventDefault()` 防滚动 + 排除修饰键 + 仅扩展面板激活时生效。
+- **右手归位训练（独立训练轴）**：右手在方向键与字母区之间往返（移动/瞄准在方向键、开火打字 snap 回 home row），训练归位速度与本体感，是既有三模式不覆盖的区分度；推论：**打字 burst 期间坦克不设防**，故敌方瞬时压力（同屏 × 开火频率）必须压低。
+- **开火**：**每输入一个字符发射一发炮弹**（含打错的哑弹），不设在场数量上限与冷却，密度靠对象池 + 炮弹寿命控制（这样才可能与敌方互轰）；弹种分直线炮弹 / 拐弯导弹（见下「双弹种」）。
+- **血量 = 段数（普通 1 段 / 装甲 3 段蓝黄红）**：每段一遍完整单词，装甲配长词、普通配短词；**火力决定一遍穿透几段**（满级一遍打穿装甲）；**词进度逐敌持久化**（`typedCount`），调转炮口再调回可续打、不从头开始。
+- **抽象伤害 + 条件释放（取代命中扣血）**：**可达 reachable**（炮弹可达：在炮口线且直线无遮挡；或导弹可达：预算 M 内拐弯绕墙）是属性、可多辆；`selectActiveTarget` 从可达者选**唯一激活目标**，伤害只累积给它。有激活目标时正确字符输入 `typedCount` 立即 +1（必定累积，与弹道命运无关）；**无激活目标时不计错、不充能**，改为沿炮口发直线弹**轰砖/削钢**（主动改造地形）。血条释放仅两种触发——①中途直接命中→下落到当前 `typedCount`；②激活下输入**最后一个字符**→**终结导弹**（扩大预算 M′≫M、沿墙路线不穿墙、无视其他坦克遮挡与对消）必然命中→按**火力穿透 N 段**，段尽则爆炸击毁；非直接命中且非最后字符→伤害已攒但血条不动（憋大招）；对消不丢伤害也不触发释放；高亮充能段预示已攒伤害防误读。
+- **打错字符**：发射灰色哑弹（零伤害、不降级、不影响生存），仅计入错误字符统计，**不撤销已累积伤害**——即「**无惩罚，仅统计**」。
 
-**锁定与 AI**
+**面向选词与逐敌进度（取代旧 AI 锁定）**
 
-- **黏性锁定（不变量）**：开始输入即粘住该坦克直到词输完或目标死亡，AI 仅在玩家空闲时重选目标。理由：「每字符一发 + 自动锁定」若允许中途硬切换，会造成单词永远打不完（与历史上「含空格长句打不完」「波次静默死锁」同类缺陷）。
-- 威胁评分：正在开火/炮弹已在途 > 距基地近 > 距玩家近 > 装甲类型；炮塔自动转向，玩家无需瞄准。
+- **炮口朝向 = 准星 = 激活目标**：玩家用方向键完全自主决定炮击方向与目标、可随时调转；**不存在 AI 自动锁定**（原「AI 威胁评分 + 黏性锁定」整组废弃）；「优先消灭最有威胁的敌人」由 AI 行为变为玩家技巧。
+- 选择规则纯函数 `selectActiveTarget`：前方扇区**且可达**（炮弹可达或预算内导弹可达）候选，按「到炮口中心线垂直距离」排序、平手比沿射线距离；带**滞回门槛**防标识抖动；**导弹也绕不过才不可达**，当前激活者变不可达即失去激活（仅直线被挡但导弹绕得过仍保持激活）；**可达性判定也带滞回/宽限**防边界抖动静默吞掉正确输入，进度保留。
+- **逐敌可恢复进度（不变量）**：每敌持有 `word` + `typedCount`，任何切换不重置任何一辆进度；此不变量消解旧「单词永远打不完」。
 - 敌方四类（Basic/Fast/Power/Armor），AI 为**随机游走 + 概率朝玩家/基地偏向转向 + 随机开火**（原版口径，**不做寻路**）。
 
 **对轰与护盾**
 
 - 玩家炮弹与敌方炮弹相遇**双双消失**（原版机制），计入 `interceptions` + 粒子/飘字/音效三重反馈；因共线相向、相对速度大，碰撞判定必须用**线段扫过**或按相对速度放大半径，单帧点距检测会穿透漏判。
+- **对消 = 纯防御**：伤害已在输入时充能，对消**不影响进攻**（不掉伤害、不触发释放），唯一作用是**抵消朝你飞来的敌弹**（打字 burst 不设防时的主动保命）+ `interceptions` 得分；**只在「对轰窗口」发生**——敌弹沿其朝向直线飞，只有与你共线且正面朝向你的敌坦克才打得到你，此时你的弹种恰为直线炮弹（唯一可对消），导弹永不对消。
 - 护盾回归**原版口径**：Helmet 道具触发的临时无敌 + 出生后短暂无敌保护，**不是常驻护盾层数**（废弃方案的层数设计已弃用）。
 
 **成长、道具与关卡**
 
-- 火力等级由 **Star 道具**驱动（1→4：弹速 → 双发 → 可破钢墙），**打字表现不参与升级**；玩家重生降回 1 级。
+- 火力等级由 **Star 道具**驱动，是「**防御 + 地形改造 + 反装甲**」三合一成长轴：防御=弹速↑+对消半径↑；轰砖=任意火力破砖、高火力多格；削钢=Lv4 起破钢墙；反装甲=终结导弹一发穿透 N 段。**任意字母/空格键都能开火轰砖削钢**（无激活目标时沿炮口发直线弹改造地形；自家 base/baseWall 除外）。打字表现不参与升级；重生降回 1 级。**火力 5 级封顶**（扩展原版 4 级），穿透映射 Lv1-2→N=1 / Lv3-4→N=2 / Lv5 满级→N=3（一遍打穿装甲 3 段）、Lv4 起可破钢墙、Lv5 破砖多格。
 - 道具只复刻四种：Star / Helmet / Shovel（基地围墙暂变钢墙）/ Tank（加 1 命）；Clock 与 Grenade 暂不做（冻结可复用僵尸大战 `freezeUntil`，留作后续）。
-- **基地被任一炮弹击中即 GAME OVER**（原版一击即毁）；玩家 **3 条命**，被击中扣 1 命 + 出生点重生降级 + 短暂无敌；每关 **10~12 辆**、同时在场 **3 辆**、顶部 **3 个出生点**；灭完全关过关，**累计通关 10 关判定胜利**。
+- **基地被敌方炮弹击中即 GAME OVER**（原版一击即毁；玩家炮弹对自家 base/baseWall 免疫，防打字空射误拆）；玩家 **3 条命**，被击中扣 1 命 + 出生点重生降级 + 短暂无敌；每关 **20 辆**（原版口径、只调类型配比）、同时在场 **3 辆**、顶部 **3 个出生点**；灭完全关过关，**累计通关 10 关判定胜利**；生存可赢性由平衡保证不变量约束（打完词所需时间内不被打死；对消为主要主动防御）。
+
+**双弹种（直线炮弹 / 拐弯导弹）**
+
+- **弹种不由玩家选，由「激活目标 + 相对位置 + 敌炮口朝向」决定**：**对轰窗口**（与激活目标共线 + 直线视线无遮挡 + **敌炮口正面朝向玩家**）→ 直线炮弹（唯一可对消、破砖/破钢）；其余可达情形（敌未朝向你 / 不共线 / 直线被挡但绕得过）→ 拐弯导弹（预算 M 内 BFS 绕墙追踪、不对消）。弹种在开火瞬间锁定、飞行途中敌转向不改；HUD 锁定线实时预告弹种（实线=炮弹/虚线拐弯=导弹）。**最后一字符强制终结导弹**（扩大预算 M′≫M、沿墙不穿墙、无视其他坦克与对消、必然命中直达、按火力穿透 N 段）。血条释放仅由中途直接命中或终结导弹触发，不逐字符扣血。
+- **导弹不参与对消**（对消仅直线弹之间）；**敌方无导弹**（玩家独占补偿）；MVP 退路为单次转弯 L 形导弹。
+
+**平衡保证（可验证不变量）**
+
+- 同屏 ≤3、敌方开火 1/32 /帧/槽、玩家打字 burst 不移动前提下，对 2 Basic 或 1 Basic+1 Armor 须有**正期望生存胜率**（打完词所需时间内不被打死，而非互相抵消谁先命中；进攻已由充能+终结导弹保证，胜负手在防御：走位+对消窗口+护盾）；实现期用平衡模拟/单测验证。
+- 总量（20 辆/关）与瞬时压力（同屏 ≤3）分离；词长整体下移补偿指法负担但保持分档比例。
+
+**激活标识（全词常驻 + 颜色区分）**
+
+- 所有敌坦克词常驻显示（保留提前量、降认知负荷；用户否决仅激活者显示）；非目标浅灰常规、目标粗红；目标词内已打字符降透明度示进度。**激活标识只挂唯一激活目标**（可达但未被选中者也浅灰）；锁定线实时反映弹种（实线=对轰窗口炮弹/虚线拐弯=导弹）随敌炮口转向切换。
+- 词底半透明深色底板 + 包围盒相交垂直错开；次级线索四角取景框 + 锁定线（直线=炮弹 / 虚线拐弯=导弹）。
+- 闪烁=携带道具、粗红=激活目标，二者语义独占：错误反馈不用纯红字、激活标识不用闪烁。
 
 **单词内容源与统计**
 
-- 内置分档词表 `TANK_CONTENT`（沿用 letter/combo/simple/complex/phrase/boss 分档，**词长即血量**），**不接 VocabularyBank 词库词源**，词源类控件在扩展面板不出现。
+- 内置分档词表 `TANK_CONTENT`（沿用 letter/combo/simple/complex/phrase/boss 分档，**词长决定每段难度、装甲 3 段**），**不接 VocabularyBank 词库词源**，词源类控件在扩展面板不出现。
 - 无惩罚但写回 `UserProgress`：字符准确率 / WPM / 击毁数 / 对消数 / 通关关数 / 基地是否守住；结算页展示，排行榜为该模式单列。
 
 **面板接入**
@@ -231,4 +251,16 @@
 - 新增**顶级面板 `extra`（「扩展游戏」）**，位于排行榜之后，快捷键 **Ctrl+5**（Ctrl+数字命名空间已用 1~5）；面板内部用下拉 `#extra-game-mode` + `Ctrl+Shift+1` 选择具体游戏，为后续扩展游戏预留位置。
 - 扩展面板使用**独立隐藏输入框 `#extra-game-input` 与独立实例字段 `extraGame`**（子类联合类型，不改基类引用），不复用游戏面板的 `#game-input` / `game` / `createGame`；`switchTab` 扩成训练/游戏/扩展三方焦点互斥；`Enter` 与 `Ctrl+P` 需补扩展面板门控。
 
-完整玩法规格、类型与模块清单、七阶段实施划分与风险控制已整体重写于 **PLAN.md 第 14 节**（旧 §14 废弃方案已删除，仅在 §14.1 保留废弃原因与教训）。当前状态：**需求已敲定，未开始任何编码**。
+完整玩法规格、类型与模块清单、七阶段实施划分与风险控制已整体重写于 **PLAN.md 第 14 节**（旧 §14 废弃方案已删除，仅在 §14.1 保留废弃原因与教训）。
+
+**实施进展（按 PLAN §14.14 七阶段推进）**
+
+- ✅ **阶段 1 地图与地形层**：`types.ts` 扩展坦克全套类型（`TankDirection`/`GridPos`/`TankTile`/`TankMap`/`PlayerTank`/`EnemyTank`/`TankShell`/`TankItemEntity`/`TankState`）；`tank-maps.ts` 5 张手写地图 + `validateTankMap` 六项校验 + 网格工具；`tank-maps.test.ts` 48 例。
+- ✅ **阶段 2 移动与碰撞**：`tank-controls.ts` 方向键按住栈（面板门控 + 修饰键排除 + `preventDefault` + blur 清空）+ 22 例；`tank-battle-game.ts` 半格对齐移动 + 地形阻挡 + 转向吸附 + 砖墙四分之一格破坏 + 静态层失效 + 基础渲染。
+- ✅ **阶段 3 敌方与对轰**：`tank-ai.ts` 纯函数集（`selectActiveTarget` 面向选词含滞回、`isShellReachable`/`isMissileReachable`/`isReachable` 可达性、`findMissilePath` cell 网格 BFS 拐弯寻路、`isDuelWindow` 对轰窗口、`computeEnemyDirection` 随机游走 + 偏向转向、`shouldEnemyFire` 1/32 开火、`spawnQueueForLevel` 每关 20 辆配比）+ `tank-ai.test.ts` 46 例；`tank-battle-game.ts` 接入敌方生成（≤3 同屏、3 出生点轮流出场、生成即计时抖动防同步转向）、随机游走 AI、直线炮弹开火、弹丸飞行（直线弹 + 导弹沿 BFS waypoints 追踪）、地形/基地碰撞（敌弹击基地即 `baseDestroyed` → GAME OVER、自家 base/baseWall 对玩家弹免疫、砖墙破坏）、**双方直线弹对撞抵消**（`shellPairIntercepts` 纯函数按相对速度放大半径做线段扫过、防高速穿透漏判，含合成时间单测）、玩家被击扣命重生降级 + 无敌保护、敌/弹/浮动提示渲染、`gameOver()` 覆写发结束音效。测试基线 24 文件 496 例全绿（`tank-battle-game.test.ts` +17）。
+- ✅ **阶段 4 打字与火力**：`TANK_CONTENT` 分档词池（短词/长词）+ `pickWordForKind`（装甲长词、其余短词）+ `firePenetration`（Lv1-2→1/Lv3-4→2/Lv5→3）纯函数；`EnemyTank.shownChars` 血条释放字段；面向选词接线——`updateActiveTarget` 每帧用 `selectActiveTarget` 重算唯一激活目标、`expectedChar` 返回激活词下一字符、`onChar` 三分支（无激活目标→沿炮口直线弹轰砖削钢·不计错不充能 / 正确字符→`typedCount`+1 必定累积 + `fireAtTarget` / 错误字符→灰色哑弹 `miss`·零伤害不回退·仅计 mistakes）；弹种由态势锁定（最后一字符→终结导弹、对轰窗口→直线炮弹、其余可达→拐弯导弹），终结导弹每帧 re-seek（M′）必然命中 → `applyFinisher` 按火力穿透 N 段（段尽 `killEnemy`、未穿完归零换词续打），中途直接命中 → `releaseDamage` 血条 `shownChars` 追平 `typedCount`；`fireLevel` 地形效果（≥4 破钢墙、Lv5 破砖沿方向溅射下一格）；**激活标识渲染**（§14.18：全词常驻 + 半透明深色底板 + 相交错行防叠字、激活目标粗红 + 已打字符降透明 + 四角取景框 + 锁定线实时预告弹种「实线=直线炮弹/虚线拐弯=导弹」、血条暗槽=已释放·绿=剩余·强调色高亮=已攒未释放、闪烁语义独占给携道具、红色语义独占给激活目标）。测试基线 24 文件 512 例全绿（`tank-battle-game.test.ts` +16：pickWordForKind/firePenetration/充能/哑弹/终结导弹/穿透击毁/血条释放/无目标轰砖/面向选词/破钢/破砖溅射）。
+- ✅ **阶段 5 道具与关卡**：`rollItemKind` 纯函数（四道具等概率）+ 常量组（`MAX_FIRE_LEVEL=5`/`ITEM_CARRIER_EVERY=4`/`ITEM_TTL_MS=12000`/`HELMET_INVINCIBLE_MS=6000`/`SHOVEL_MS=12000`）、`TankSfx` 补 `heal`（保持 `TankSfx ⊆ GameSfx`，道具音效复用 `levelup`/`heal` 不改 sound-manager）；**道具载体**用确定性 `id % ITEM_CARRIER_EVERY === 0` 标记（每关 `nextEnemyId` 从 1 重置 → 载体 id 4/8/12/16/20），`killEnemy` 末判 `hasItem → dropItem`（在敌坦克中心 `halfRow/halfCol+1` 掉落、`expiresAt=frameNow+TTL`）；`updateItems` 每帧超时移除 + 玩家中心距 ≤`ITEM_PICKUP_RADIUS(1.5)` 拾取 → `applyItem` 四效果（Star 火力 +1 封顶 5 / Helmet `invincibleUntil=now+6000` / Shovel `shovelUntil=now+12000` + 静态层 invalidate / Tank `playerLives++`）；**Shovel 用时间戳 + `isShovelActive()` 判 `baseWall` 吸收敌弹**（不改地形矩阵、无需还原、避免玩家满级火力误拆自家围墙），静态层重绘为钢墙色；**关卡推进 `checkLevelProgress` 挂 `update()` 每帧末尾**（出场队列耗尽 + 在场清空即过关，杜绝只挂单一击毁路径的「静默死锁」教训）→ `levelsCleared++`/过关奖励 200 分/`advanceLevel`（换图 + 重建 20 辆队列 + 清实体 + 玩家回出生点保留火力命数 + 过关短暂无敌），累计 `LEVELS_TO_WIN=10` 关 → `victory=true` + 统一 `gameOver()`；**道具渲染**（临期 remain<2000 闪烁加速 period 100↔250、色块 + 描边 + 字形 `★/H/S/+` 色形双编码）、`drawHUD` 补「剩余敌坦克（在场 + 队列）」、`drawSettlement` 补准确率 `correctChars/(correctChars+mistakes)` 与基地守住/失守。**平衡保证模拟**（§14.17，与 `validateTankMap` 同级）：`tank-battle-game.test.ts` 新增真实引擎蒙特卡洛——最坏情形建模（burst 期间玩家静止不躲、敌坦克在清空走廊无掩体持续开火整段时长、不模拟玩家反击故压力被高估），注入确定性 `mulberry32` PRNG 逐次可复现；实测标定 2 Basic burst（2400ms）生存率 100%·平均掉命 0.82，1 Basic+1 Armor burst（3600ms）生存率 100%·平均掉命 1.0（均远低于 3 命预算），**非空验证**长暴露（20000ms）敌弹观测 25/25·阵亡率 96% → 证明 burst 生存源于低压而非敌人打不中。测试基线 24 文件 530 例全绿（`tank-battle-game.test.ts` +18：rollItemKind/四道具效果与封顶/道具掉落与拾取/TTL 超时/载体标记 id 倍数/关卡推进过关/10 关胜利/铲子钢墙吸收与无铲对照 + 3 平衡模拟）。
+- ✅ **阶段 6 面板接入**：`index.html` 新增 tab 按钮「扩展游戏 Ctrl+5」+ `<section id="panel-extra">`（8 项 HUD：分数/生命/关卡/火力/剩余敌军/击毁/对消/准确率；设置行 `#extra-game-mode`（仅坦克大战）+ `#extra-start-level`(1–10) + 提示位；`<canvas id="extra-game-canvas" 520×520>`；隐藏输入框 `#extra-game-input`；开始/暂停/重置三按钮；玩法提示）+ F1 帮助新增「扩展游戏·坦克大战」小节与全局 Ctrl+5 行 + footer 改 `Ctrl+1/2/3/4/5`；`main.ts` 新增 `extraGame: TankBattleGame` + `extraControls: TankControls` 独立字段（构造器注入 `controls`/`onSfx`/`getPalette`，`TankControls.isActive = isExtraPanelActive() && !extraControlFocused` 防抢下拉 ↑↓）、`panelMap['5']='extra'`、`switchTab` 三方焦点互斥 + 切离 `extraControls.clear()`、字符分发（`#extra-game-input` input 事件→`handleChar`、window keydown 门控 Backspace/Enter/Space）、`ExtraGameSettings{mode:'tank',startingLevel}` 读写两侧 `clampStartingLevel` 校验持久化到 `typeprime_extra_game_settings`、Enter/Ctrl+P/Esc 补扩展门控、扩展面板快捷键 Ctrl+Shift+1 切游戏 / Ctrl+↑↓ 起始关卡 / Ctrl+Shift+5 音效（全局单一真源，同步游戏面板下拉并闪 extra 提示位）、`onExtraGameUpdate` 填充 8 项 HUD、`onExtraGameOver` → `updateScore` + `recordSession(mode:'tank')` + `renderRank` + 结算弹窗、`theme.onChange` 加 `extraGame.redraw()`、顶栏 user/theme 下拉 focus 置 `extraControlFocused` 门控方向键；`types.ts` `GameSession.mode` 加 `'tank'`、`stats-view.ts` 加展示名；`style.css` 补 `#extra-game-canvas`(max-width 520 防拉伸模糊)、`#extra-game-input` 隐藏、`.game-info` 加 `flex-wrap` 容纳 8 项。验证：format/lint/test(24 文件 530 例)/build 全绿 + 浏览器冒烟测试通过（Ctrl+5 切面板、canvas 渲染地图预览、开局 HUD 生命3/关卡1/敌军20、打字开火分数与击毁递增、方向键移动、Ctrl+1/2/5 切换回归、帮助弹窗扩展段、零控制台报错；期间玩家被击毁触发结算弹窗证明 `onExtraGameOver`→`recordSession` 全链路）。
+- ✅ **阶段 7 收尾**：**文档同步**——`README.md` 补扩展游戏（坦克大战）简介与功能特性、项目结构新增 4 个 `tank-*.ts`（`tank-battle-game`/`tank-maps`/`tank-controls`/`tank-ai`）、`games/` 注释改「指法游戏与扩展游戏」、快捷键口径校正为 `Ctrl+1~5`（训练 / 单词掉落 / 词库 / 排行榜 / 扩展游戏），PLAN §14 与 PROGRESS §8.2 已随各阶段同步；**清理**——删除 8 个未跟踪临时产物（5 张冒烟截图 `smoke-0*.png` + 3 个 2026-11-22 旧快照 `PLAN.tmp.md`/`staged-plan-check.md`/`staged-progress-check.md`，均已被现行 PLAN/PROGRESS 覆盖）并 `taskkill` 停掉本地验证服务器（端口 8931）；**最终四件套** format / lint / test（24 文件 530 例）/ build + format:check 全绿。本地 no-store 浏览器验证已在**阶段 6 冒烟测试**完成（Ctrl+5 切面板 / canvas 渲染地图 / 开局 HUD 生命3·关卡1·敌军20 / 打字开火分数与击毁递增 / 方向键移动 / Ctrl+1·2·5 切换回归 / F1 帮助扩展段 / 玩家被毁触发结算弹窗证明 `onExtraGameOver`→`recordSession` 全链路 / 零控制台报错），阶段 7 仅改动文档（README/PROGRESS）、无功能代码变更，构建产物一致。**坦克大战 7 阶段全部交付完成。**
+- ✅ **视觉复刻（NES《Battle City》像素美术）**：用户反馈旧渲染「太丑」要求一比一复刻，新建纯精灵库 `src/games/tank-sprites.ts`（`BC` NES 世界色板恒定 + 16×16 归一化网格：running-bond 错缝砖墙 / 四瓣铆钉钢墙 / 水底 + 两帧浪尖 / 黑龛白鹰徽大本营 + 沦陷残破旗标 / 履带滚动坦克 + 炮塔炮管舱盖 / 无敌旋转护盾 / 亮芯炮弹 + 尾翼尾焰导弹 / 出生星 / 三阶段爆炸 / 四型道具图标）+ `tank-sprites.test.ts` 录制 ctx 单测；`tank-battle-game.ts` 接入精灵库重绘地形 / 玩家 / 敌 / 弹丸 / 道具，新增私有 `bursts` 视觉字段（出生星 / 爆炸 / 基地大爆，不进 `TankState`）+ 动态层水浪与 bursts pass，删除旧 `enemyColor`/`ITEM_VISUAL`/`drawBrickDamage`，砖破坏缺口改 `pal.board` 修主题 bug，基地沦陷补 `layers.invalidate()`；`index.html` cache-buster `?v=9→10`。设计详见 PLAN.md §14.19。验证：format / lint / test（**25 文件 553 例**）/ build 全绿 + 本地 no-store 浏览器实测（Ctrl+5 切面板 / 开局地图砖钢水鹰徽 / 金黄履带玩家 + 银灰履带敌 / 打字开火炮弹导弹飞行 / 砖墙轰出缺口 / 爆炸与出生星 / 零控制台报错），截图 `screenshot-a-battlefield.png`/`screenshot-b-projectile.png`/`screenshot-c-battle.png` 留证。
+- ✅ **碰撞修复（坦克陷墙半格）**：用户反馈「坦克可以走在砖墙里」。根因：`canTankOccupy` 旧 `+1` 口径在**浮点移动位置**少算坦克前缘半格（坦克物理范围实为 `[halfRow, halfRow+2)`），致坦克停位时陷进墙半格。改为 `floor(h/2)..floor((h+2-1e-6)/2)`（ε 保贴墙齐平整数位合法、浮点前缘探入墙格即判挡），玩家/敌方/出生点共用该单一碰撞源一次修齐；新增回归单测「小数位置前缘探入墙格即判挡」（贴墙齐平 true / 4.5、4.99、7.5 等浮点探入 false）。`index.html` cache-buster `?v=10→11`。口径详见 PLAN.md §14.2。验证：format / lint / test（**25 文件 554 例**）/ build 全绿 + 本地 no-store 浏览器目视（about:blank→全新加载强制模块图重建；玩家右撞/上撞砖墙均贴边齐平不压砖、敌坦克无陷墙、零控制台报错），截图 `screenshot-A-right-collision.png`/`screenshot-B-up-collision.png`/`screenshot-C-enemy-tanks.png` 留证。

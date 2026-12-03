@@ -320,7 +320,8 @@ select option {
 
 .game-info {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 8px 24px;
   margin-bottom: 12px;
   font-size: 1.1rem;
 }
@@ -369,14 +370,23 @@ select option {
   font-weight: 600;
 }
 
-#game-canvas {
+#game-canvas,
+#extra-game-canvas {
   display: block;
   width: 100%;
-  max-width: 800px;
   height: auto;
   background: var(--board);
   border-radius: 8px;
   border: 2px solid var(--border);
+}
+
+#game-canvas {
+  max-width: 800px;
+}
+
+/* 扩展游戏画布为正方形（13×13 格），限制到 520px 避免拉伸模糊 */
+#extra-game-canvas {
+  max-width: 520px;
 }
 
 .game-controls {
@@ -579,7 +589,8 @@ th {
   background: var(--hand-right);
 }
 
-#game-input {
+#game-input,
+#extra-game-input {
   position: absolute;
   opacity: 0;
   pointer-events: none;

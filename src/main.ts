@@ -3,6 +3,8 @@ import { KeyboardRenderer } from './train/keyboard.js';
 import { FallingWordGame, type GameOptions } from './games/game.js';
 import { TypingShooterGame } from './games/typing-shooter-game.js';
 import { ZombieTypingGame } from './games/zombie-typing-game.js';
+import { TankBattleGame } from './games/tank-battle-game.js';
+import { TankControls } from './games/tank-controls.js';
 import { TypingEngine } from './core/input.js';
 import { TrainPanel } from './train/train-panel.js';
 import { VocabularyBank } from './vocab/vocabulary.js';
@@ -11,7 +13,7 @@ import { VocabPanel } from './vocab/vocab-panel.js';
 import { Dialog } from './core/dialog.js';
 import { SoundManager, type GameSfx } from './games/sound-manager.js';
 import { ThemeManager, isThemeName } from './render/theme.js';
-import type { GameBaseState } from './core/types.js';
+import type { GameBaseState, TankState } from './core/types.js';
 
 /** 游戏难度设置（持久化到 localStorage） */
 interface GameSettings {
@@ -32,6 +34,25 @@ const DEFAULT_GAME_SETTINGS: GameSettings = {
   speedMultiplier: 1,
   wordSource: 'builtin',
   sound: true,
+};
+
+/** 扩展游戏设置（持久化到 localStorage；当前仅坦克大战，为后续扩展预留） */
+interface ExtraGameSettings {
+  /** 扩展游戏模式：当前仅坦克大战 */
+  mode: 'tank';
+  startingLevel: number;
+}
+
+const EXTRA_GAME_SETTINGS_KEY = 'typeprime_extra_game_settings';
+
+const DEFAULT_EXTRA_GAME_SETTINGS: ExtraGameSettings = {
+  mode: 'tank',
+  startingLevel: 1,
+};
+
+/** Ctrl+Shift+数字 → 扩展游戏模式（用 e.code；与游戏面板/训练子标签构成第三处同名键） */
+const EXTRA_GAME_MODE_CODES: Record<string, ExtraGameSettings['mode']> = {
+  Digit1: 'tank',
 };
 
 /** Ctrl+Shift+数字 → 游戏模式（用 e.code 避开 Shift 改变 e.key 的布局差异） */
@@ -105,6 +126,37 @@ class App {
   private gameSettingsHint = document.getElementById('game-settings-hint');
   private settingsHintTimer = 0;
 
+  // ── 扩展游戏面板（当前：坦克大战；独立实例与输入，PLAN §14.12）──────────────
+  /** 扩展游戏实例（独立于游戏面板 game，避免两面板模式切换互相干扰） */
+  private extraGame: TankBattleGame;
+  /** 方向键按住状态通道（字符走 TypingEngine、方向走此模块，main.ts 统一分发） */
+  private extraControls: TankControls;
+  private extraInput = document.getElementById('extra-game-input') as HTMLInputElement;
+  private extraGameModeSelect = document.getElementById('extra-game-mode') as HTMLSelectElement;
+  private extraStartLevel = document.getElementById('extra-start-level') as HTMLSelectElement;
+  private extraSettingsHint = document.getElementById('extra-settings-hint');
+  private extraSettingsHintTimer = 0;
+  /**
+   * 扩展面板设置控件（或顶栏下拉）持有焦点时为 true：既抑制 #extra-game-input
+   * 失焦重聚焦抢夺下拉焦点，也门控 TankControls 不拦截方向键（否则下拉无法用 ↑↓ 导航）。
+   */
+  private extraControlFocused = false;
+  private extraScoreEl = document.getElementById('extra-score') as HTMLElement;
+  private extraLivesEl = document.getElementById('extra-lives') as HTMLElement;
+  private extraLevelEl = document.getElementById('extra-level') as HTMLElement;
+  private extraFireEl = document.getElementById('extra-fire') as HTMLElement;
+  private extraEnemiesEl = document.getElementById('extra-enemies') as HTMLElement;
+  private extraKillsEl = document.getElementById('extra-kills') as HTMLElement;
+  private extraInterceptionsEl = document.getElementById('extra-interceptions') as HTMLElement;
+  private extraAccuracyEl = document.getElementById('extra-accuracy') as HTMLElement;
+  private extraBtnStart = document.getElementById('extra-btn-start') as HTMLButtonElement;
+  private extraBtnPause = document.getElementById('extra-btn-pause') as HTMLButtonElement;
+  private extraBtnReset = document.getElementById('extra-btn-reset') as HTMLButtonElement;
+  /** 缓存最近一帧坦克状态（游戏结束写回统计用；引用为引擎内部活对象） */
+  private lastExtraState: TankState | null = null;
+  /** 本局开始时间戳（写回 GameSession.duration） */
+  private extraGameStartedAt = 0;
+
   constructor() {
     this.storage = new UserProgress();
     // 首屏即套用已保存主题（index.html 内联脚本已预先写入，此处兜底存储不可用等场景）
@@ -150,6 +202,17 @@ class App {
     this.sound.setEnabled(gameSettings.sound);
     this.game = this.createGame(gameSettings);
 
+    // 扩展游戏面板：独立设置 + 独立实例 + 方向键通道（PLAN §14.12）
+    const extraSettings = this.loadExtraSettings();
+    this.applyExtraSettingsToControls(extraSettings);
+    this.extraControls = new TankControls({
+      // 仅扩展面板激活且焦点不在设置控件时拦截方向键，避免抢下拉的 ↑↓ 导航
+      isActive: () => this.isExtraPanelActive() && !this.extraControlFocused,
+    });
+    this.extraControls.attach();
+    this.extraGame = this.createExtraGame(extraSettings);
+    this.extraGame.redraw(); // 初始棋盘预览（未开始也绘制地图 + HUD）
+
     this.helpModal = document.getElementById('help-modal');
 
     this.initTabs();
@@ -158,6 +221,9 @@ class App {
     this.initGameControls();
     this.initGameSettings();
     this.initKeyboardInput();
+    this.initExtraControls();
+    this.initExtraSettings();
+    this.initExtraKeyboardInput();
     this.initGlobalShortcuts();
     this.renderUserSelect();
     this.renderRank();
@@ -195,7 +261,14 @@ class App {
         this.focusGameInput();
       } else if (tab === 'vocab') {
         this.vocabPanel.refresh();
+      } else if (tab === 'extra') {
+        this.focusExtraInput();
       }
+    }
+
+    // 切离扩展面板时清空方向键按住状态，防止残留方向导致坦克自行移动
+    if (tab !== 'extra') {
+      this.extraControls.clear();
     }
   }
 
@@ -210,8 +283,14 @@ class App {
 
     // 下拉展开期间需要持续持有焦点：交互期间临时禁用隐藏输入框，
     // 避免 TypingEngine 的失焦自动重聚焦关闭下拉弹层。
-    this.userSelect.addEventListener('focus', () => this.suspendTrainInput());
-    this.userSelect.addEventListener('blur', () => this.releaseUserControlFocus());
+    this.userSelect.addEventListener('focus', () => {
+      this.suspendTrainInput();
+      this.extraControlFocused = true;
+    });
+    this.userSelect.addEventListener('blur', () => {
+      this.extraControlFocused = false;
+      this.releaseUserControlFocus();
+    });
 
     this.btnAddUser.addEventListener('click', () => {
       void this.handleAddUser();
@@ -304,6 +383,7 @@ class App {
   private initTheme(): void {
     this.theme.onChange(() => {
       this.game.redraw();
+      this.extraGame.redraw();
       this.trainPanel.redraw();
     });
     const select = this.themeSelect;
@@ -318,9 +398,11 @@ class App {
     select.addEventListener('focus', () => {
       this.suspendTrainInput();
       this.gameControlFocused = true;
+      this.extraControlFocused = true;
     });
     select.addEventListener('blur', () => {
       this.gameControlFocused = false;
+      this.extraControlFocused = false;
       this.releaseUserControlFocus();
     });
   }
@@ -613,6 +695,8 @@ class App {
       this.focusTrainInput();
     } else if (this.isGamePanelActive()) {
       this.focusGameInput();
+    } else if (this.isExtraPanelActive()) {
+      this.focusExtraInput();
     }
   }
 
@@ -730,6 +814,275 @@ class App {
     void this.alertUser(`游戏结束！得分：${score}`, '游戏结束');
   }
 
+  // -------------------------------------------------------------------------
+  // 扩展游戏面板（坦克大战）：实例 / 焦点 / 输入 / 设置 / 统计（PLAN §14.12）
+  // -------------------------------------------------------------------------
+
+  private isExtraPanelActive(): boolean {
+    return document.getElementById('panel-extra')?.classList.contains('active') ?? false;
+  }
+
+  private focusExtraInput(): void {
+    if (this.isExtraPanelActive()) {
+      this.extraInput.focus();
+    }
+  }
+
+  /** 按扩展设置构造坦克大战实例（注入共享方向键通道与音效/主题回调） */
+  private createExtraGame(settings: ExtraGameSettings): TankBattleGame {
+    const onUpdate = (state: TankState) => this.onExtraGameUpdate(state);
+    const onGameOver = (score: number) => this.onExtraGameOver(score);
+    return new TankBattleGame('extra-game-canvas', onUpdate, onGameOver, {
+      startingLevel: settings.startingLevel,
+      controls: this.extraControls,
+      onSfx: this.gameSfxHandler(),
+      getPalette: this.theme.provider(),
+    });
+  }
+
+  private initExtraControls(): void {
+    this.extraBtnStart.addEventListener('click', () => {
+      // 点击即用户手势，解锁音频上下文（绕过浏览器自动播放策略）
+      this.sound.unlock();
+      this.startExtraGame();
+    });
+    this.extraBtnPause.addEventListener('click', () => this.extraGame.pause());
+    this.extraBtnReset.addEventListener('click', () => {
+      this.extraGame.reset();
+      this.extraControls.clear();
+    });
+  }
+
+  /** 开始坦克大战：记录开局时间戳（写回统计），start() 内部已含未运行门控 */
+  private startExtraGame(): void {
+    if (!this.extraGame.isRunning()) {
+      this.extraGameStartedAt = Date.now();
+    }
+    this.extraGame.start();
+    this.focusExtraInput();
+  }
+
+  private initExtraSettings(): void {
+    const controls = [this.extraGameModeSelect, this.extraStartLevel];
+    for (const control of controls) {
+      control.addEventListener('change', () => this.handleExtraSettingChange());
+      this.protectExtraControlFocus(control);
+    }
+  }
+
+  /**
+   * 扩展面板设置控件焦点保护：展开期间置位 extraControlFocused，既抑制
+   * #extra-game-input 重聚焦抢下拉焦点，也让 TankControls 放行方向键供下拉导航；
+   * blur 时把焦点交还扩展输入框。
+   */
+  private protectExtraControlFocus(control: HTMLElement): void {
+    control.addEventListener('focus', () => {
+      this.extraControlFocused = true;
+    });
+    control.addEventListener('blur', () => {
+      this.extraControlFocused = false;
+      if (this.isExtraPanelActive()) {
+        this.focusExtraInput();
+      }
+    });
+  }
+
+  /** 设置变更：持久化并重建坦克大战实例（先停旧循环，避免两实例同绘一 canvas） */
+  private handleExtraSettingChange(): void {
+    const settings = this.readExtraSettings();
+    this.saveExtraSettings(settings);
+    this.extraGame.reset();
+    this.extraControls.clear();
+    this.extraGame = this.createExtraGame(settings);
+    this.extraGame.redraw();
+  }
+
+  /** Ctrl+Shift+1：切换扩展游戏（当前仅坦克大战，为后续扩展预留） */
+  private setExtraModeByShortcut(mode: ExtraGameSettings['mode']): void {
+    this.extraGameModeSelect.value = mode;
+    this.handleExtraSettingChange();
+    this.flashExtraSettingHint(`游戏：${this.selectedText(this.extraGameModeSelect)}`);
+  }
+
+  /** Ctrl+↑/↓：起始关卡 ±1，1–10 循环 */
+  private stepExtraStartingLevel(delta: number): void {
+    const current = Number(this.extraStartLevel.value) || DEFAULT_EXTRA_GAME_SETTINGS.startingLevel;
+    const span = START_LEVEL_MAX - START_LEVEL_MIN + 1;
+    const next = ((((current - START_LEVEL_MIN + delta) % span) + span) % span) + START_LEVEL_MIN;
+    this.extraStartLevel.value = String(next);
+    this.handleExtraSettingChange();
+    this.flashExtraSettingHint(`起始关卡：${next}`);
+  }
+
+  /**
+   * Ctrl+Shift+5：切换音效（全局单一真源，存于游戏设置）。
+   * 扩展面板无独立音效下拉，此处同步游戏面板下拉值并闪现扩展面板提示位。
+   */
+  private toggleSoundOnExtraPanel(): void {
+    const select = this.gameSoundSelect;
+    if (!select) return;
+    select.value = select.value === 'off' ? 'on' : 'off';
+    const settings = this.readGameSettings();
+    this.saveGameSettings(settings);
+    this.sound.setEnabled(settings.sound);
+    this.flashExtraSettingHint(`音效：${settings.sound ? '开' : '关'}`);
+    if (settings.sound) {
+      this.sound.unlock();
+      this.sound.play('key');
+    }
+  }
+
+  /** 在扩展设置行提示位闪现当前值，超时恢复默认文案；焦点交还扩展输入框 */
+  private flashExtraSettingHint(text: string): void {
+    const hint = this.extraSettingsHint;
+    window.clearTimeout(this.extraSettingsHintTimer);
+    if (hint) {
+      hint.textContent = text;
+      hint.classList.add('flash');
+      this.extraSettingsHintTimer = window.setTimeout(() => {
+        hint.textContent = GAME_SETTINGS_HINT_DEFAULT;
+        hint.classList.remove('flash');
+      }, GAME_SETTINGS_HINT_TTL);
+    }
+    this.focusExtraInput();
+  }
+
+  private loadExtraSettings(): ExtraGameSettings {
+    try {
+      const raw = localStorage.getItem(EXTRA_GAME_SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ExtraGameSettings>;
+        return {
+          mode: parsed.mode === 'tank' ? 'tank' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
+          startingLevel: this.clampStartingLevel(parsed.startingLevel),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_EXTRA_GAME_SETTINGS };
+  }
+
+  private saveExtraSettings(settings: ExtraGameSettings): void {
+    localStorage.setItem(EXTRA_GAME_SETTINGS_KEY, JSON.stringify(settings));
+  }
+
+  private applyExtraSettingsToControls(settings: ExtraGameSettings): void {
+    this.extraGameModeSelect.value = settings.mode;
+    this.extraStartLevel.value = String(settings.startingLevel);
+  }
+
+  private readExtraSettings(): ExtraGameSettings {
+    return {
+      mode: this.extraGameModeSelect.value === 'tank' ? 'tank' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
+      startingLevel: this.clampStartingLevel(this.extraStartLevel.value),
+    };
+  }
+
+  /** 起始关卡合法性校验：非有限数或越界一律回落默认（读写两侧共用，PLAN §14.12） */
+  private clampStartingLevel(level: unknown): number {
+    const n = typeof level === 'number' ? level : Number(level);
+    return Number.isFinite(n) && n >= START_LEVEL_MIN && n <= START_LEVEL_MAX
+      ? Math.floor(n)
+      : DEFAULT_EXTRA_GAME_SETTINGS.startingLevel;
+  }
+
+  private initExtraKeyboardInput(): void {
+    // 方向键移动由 TankControls（window 级、面板门控）接管；此处只处理字符类按键。
+    window.addEventListener('keydown', (e) => {
+      if (!this.isExtraPanelActive()) return;
+
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        this.extraGame.handleBackspace();
+        return;
+      }
+
+      if (e.key === 'Enter' || e.key === ' ') {
+        // 运行中：Enter/Space 提交当前锁定词（若期望字符就是空格则作为字符输入，
+        // 兼容 phrase 分档含空格的词）；未运行时由 initGlobalShortcuts 处理开始。
+        if (this.extraGame.isRunning()) {
+          e.preventDefault();
+          if (e.key === ' ' && this.extraGame.expectedChar() === ' ') {
+            this.extraGame.handleChar(' ');
+          } else {
+            this.extraGame.submitWord();
+          }
+        }
+      }
+    });
+
+    // input 事件捕获实际字符，兼容中文输入法等 IME 场景
+    this.extraInput.addEventListener('input', (e) => {
+      if (!this.isExtraPanelActive()) return;
+      const inputEvent = e as InputEvent;
+      const data = inputEvent.data;
+      if (data) {
+        for (const char of data) {
+          if (char !== ' ') {
+            this.extraGame.handleChar(char.toLowerCase());
+          }
+        }
+      }
+      this.extraInput.value = '';
+    });
+
+    // 失焦自动重聚焦（设置控件持有焦点或模态对话框打开时不抢回）
+    this.extraInput.addEventListener('blur', () => {
+      if (this.isExtraPanelActive()) {
+        window.setTimeout(() => {
+          if (this.isExtraPanelActive() && !this.extraControlFocused && !this.dialog.isOpen()) {
+            this.focusExtraInput();
+          }
+        }, 0);
+      }
+    });
+  }
+
+  private onExtraGameUpdate(state: TankState): void {
+    this.lastExtraState = state;
+    this.extraScoreEl.textContent = String(state.score);
+    this.extraLivesEl.textContent = String(state.playerLives);
+    this.extraLevelEl.textContent = String(state.level);
+    this.extraFireEl.textContent = `Lv${state.player.fireLevel}`;
+    this.extraEnemiesEl.textContent = String(state.enemies.length + state.spawnQueue.length);
+    this.extraKillsEl.textContent = String(state.kills);
+    this.extraInterceptionsEl.textContent = String(state.interceptions);
+    this.extraAccuracyEl.textContent = this.computeAccuracy(state);
+    this.extraBtnPause.innerHTML = state.isPaused
+      ? '继续 <kbd>Ctrl+P</kbd>'
+      : '暂停 <kbd>Ctrl+P</kbd>';
+  }
+
+  /** 准确率数值（写回 GameSession.accuracy）；与 computeAccuracy 同口径但不带 % 与格式化 */
+  private accuracyPercent(state: GameBaseState): number {
+    const correct =
+      'correctChars' in state ? (state as { correctChars: number }).correctChars : state.score / 10;
+    const total = correct + state.mistakes;
+    if (total === 0) return 100;
+    return Math.round((correct / total) * 1000) / 10;
+  }
+
+  private onExtraGameOver(score: number): void {
+    const state = this.lastExtraState;
+    this.storage.updateScore(score);
+    // 沿用 recordSession 写回坦克大战统计（模式标识 'tank'，PLAN §14.11）
+    this.storage.recordSession({
+      type: 'game',
+      mode: 'tank',
+      startedAt: this.extraGameStartedAt || Date.now(),
+      duration: this.extraGameStartedAt ? Math.max(0, Date.now() - this.extraGameStartedAt) : 0,
+      score,
+      accuracy: state ? this.accuracyPercent(state) : 100,
+    });
+    this.renderRank();
+    let title = '游戏结束';
+    if (state?.victory) title = '通关胜利！';
+    else if (state?.baseDestroyed) title = '基地沦陷';
+    void this.alertUser(`坦克大战结束！得分：${score}`, title);
+    this.extraGameStartedAt = 0;
+  }
+
   private renderUserSelect(): void {
     const current = this.storage.getCurrentUser();
     this.userSelect.innerHTML = '';
@@ -796,6 +1149,14 @@ class App {
             this.focusGameInput();
             return;
           }
+          if (this.isExtraPanelActive()) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.extraGame.reset();
+            this.extraControls.clear();
+            this.focusExtraInput();
+            return;
+          }
           // 训练面板的 Escape 由 TypingEngine -> TrainPanel 处理，不拦截
           return;
         }
@@ -822,6 +1183,7 @@ class App {
             '2': 'game',
             '3': 'vocab',
             '4': 'rank',
+            '5': 'extra',
           };
           const panel = panelMap[e.key];
           if (panel) {
@@ -832,13 +1194,20 @@ class App {
           }
         }
 
-        // Ctrl+P: 游戏面板暂停/继续
+        // Ctrl+P: 游戏 / 扩展面板暂停/继续
         if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'p') {
           if (this.isGamePanelActive()) {
             e.preventDefault();
             e.stopPropagation();
             this.game.pause();
             this.focusGameInput();
+            return;
+          }
+          if (this.isExtraPanelActive()) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.extraGame.pause();
+            this.focusExtraInput();
             return;
           }
         }
@@ -894,6 +1263,30 @@ class App {
           }
         }
 
+        // 扩展面板设置快捷键（仅扩展面板激活时生效；焦点在 select/textarea 也生效）
+        if (e.ctrlKey && !e.altKey && this.isExtraPanelActive()) {
+          if (e.shiftKey) {
+            const mode = EXTRA_GAME_MODE_CODES[e.code];
+            if (mode) {
+              e.preventDefault();
+              e.stopPropagation();
+              this.setExtraModeByShortcut(mode);
+              return;
+            }
+            if (e.code === SOUND_CODE) {
+              e.preventDefault();
+              e.stopPropagation();
+              this.toggleSoundOnExtraPanel();
+              return;
+            }
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.stepExtraStartingLevel(e.key === 'ArrowUp' ? 1 : -1);
+            return;
+          }
+        }
+
         // Ctrl+↑/↓: 训练面板层级切换
         if (
           e.ctrlKey &&
@@ -909,7 +1302,7 @@ class App {
           }
         }
 
-        // Enter: 游戏面板未运行时开始游戏
+        // Enter: 游戏 / 扩展面板未运行时开始游戏
         if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !isEditableTarget) {
           if (this.isGamePanelActive() && !this.game.isRunning()) {
             e.preventDefault();
@@ -917,6 +1310,13 @@ class App {
             this.sound.unlock();
             this.game.start();
             this.focusGameInput();
+            return;
+          }
+          if (this.isExtraPanelActive() && !this.extraGame.isRunning()) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.sound.unlock();
+            this.startExtraGame();
             return;
           }
         }
@@ -939,6 +1339,8 @@ class App {
         this.focusTrainInput();
       } else if (this.isGamePanelActive()) {
         this.focusGameInput();
+      } else if (this.isExtraPanelActive()) {
+        this.focusExtraInput();
       }
     } else {
       this.suspendTrainInput();

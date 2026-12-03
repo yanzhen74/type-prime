@@ -137,6 +137,171 @@ export interface ZombieState extends GameBaseState {
 
 export type Finger = 'pinky' | 'ring' | 'middle' | 'index' | 'thumb' | 'unknown';
 
+// ── 坦克大战（extra 面板首个扩展游戏，规格见 PLAN.md §14）────────────────
+
+/** 坦克朝向：炮口朝向 = 移动朝向（原版口径，见 PLAN §14.5） */
+export type TankDirection = 'up' | 'down' | 'left' | 'right';
+
+/** 网格坐标：13×13 战场，row 0 在上、col 0 在左（见 PLAN §14.2） */
+export interface GridPos {
+  row: number;
+  col: number;
+}
+
+/**
+ * 坦克大战地形瓦片（PLAN §14.2）。
+ * - `empty` 空地：坦克可通行、炮弹可飞越
+ * - `brick` 砖墙：阻挡坦克与炮弹，可被任意火力破坏（运行时按四分之一格记录破坏状态）
+ * - `steel` 钢墙：阻挡坦克与炮弹，仅火力 ≥4 级可破
+ * - `water` 水面：阻挡坦克，但炮弹可飞越
+ * - `base` 大本营（老鹰）：被敌方炮弹击中即 GAME OVER；对玩家炮弹免疫
+ * - `baseWall` 基地围墙砖块：语义同 `brick`，但对玩家炮弹免疫（防打字空射误拆自家基地）
+ */
+export type TankTile = 'empty' | 'brick' | 'steel' | 'water' | 'base' | 'baseWall';
+
+/** 坦克大战手写关卡地图（PLAN §14.2 / §14.4，数据与校验器同属 tank-maps.ts） */
+export interface TankMap {
+  id: string;
+  name: string;
+  /** 13×13 瓦片矩阵，`tiles[row][col]` */
+  tiles: TankTile[][];
+  /** 玩家出生点（须为空地） */
+  playerSpawn: GridPos;
+  /** 敌方 3 个出生点（顶部，须为空地） */
+  enemySpawns: [GridPos, GridPos, GridPos];
+}
+
+/** 玩家坦克（PLAN §14.5）：位置用半格单位（0–24），坦克占 2×2 半格 = 1 个完整单元格 */
+export interface PlayerTank {
+  /** 左上角行坐标（半格单位，0–24） */
+  halfRow: number;
+  /** 左上角列坐标（半格单位，0–24） */
+  halfCol: number;
+  /** 朝向 = 炮口朝向（转向即瞄准） */
+  direction: TankDirection;
+  /** 火力等级 1–5（Star 驱动，重生降回 1） */
+  fireLevel: number;
+  /** 无敌截止时间戳（出生后短暂保护 + Helmet 道具） */
+  invincibleUntil?: number;
+}
+
+/** 坦克大战游戏状态（PLAN §14.13） */
+export interface TankState extends GameBaseState {
+  /** 当前地图 id */
+  mapId: string;
+  /** 玩家坦克 */
+  player: PlayerTank;
+  /** 玩家剩余命数（3 条，被击中 -1，归零即 GAME OVER） */
+  playerLives: number;
+  /** 累计击毁数 */
+  kills: number;
+  /** 累计对消数（炮弹对撞抵消） */
+  interceptions: number;
+  /** 正确输入字符数（统计准确率） */
+  correctChars: number;
+  /** 累计通关数（10 关胜利） */
+  levelsCleared: number;
+  /** 是否胜利 */
+  victory?: boolean;
+  /** 基地是否被毁 */
+  baseDestroyed?: boolean;
+  /** 当前在场的敌方坦克 */
+  enemies: EnemyTank[];
+  /** 本关待出场队列（敌坦克类型序列） */
+  spawnQueue: TankKind[];
+  /** 在场炮弹 / 导弹 */
+  shells: TankShell[];
+  /** 场景道具 */
+  items: TankItemEntity[];
+  /** 浮动提示（击毁 / 对消 / 拾取） */
+  effects: { x: number; y: number; at: number; text: string }[];
+}
+
+/** 敌方坦克类型（PLAN §14.7） */
+export type TankKind = 'basic' | 'fast' | 'power' | 'armor';
+
+/** 敌方坦克实体 */
+export interface EnemyTank {
+  id: number;
+  kind: TankKind;
+  /** 左上角行坐标（半格单位） */
+  halfRow: number;
+  /** 左上角列坐标（半格单位） */
+  halfCol: number;
+  direction: TankDirection;
+  /** 携带单词（逐敌可恢复进度，切换炮口不重置） */
+  word: string;
+  /** 已累积字符数（伤害 = typedCount，抽象伤害模型） */
+  typedCount: number;
+  /** 已「释放」到血条的字符数（中途直接命中时追平 typedCount，驱动血条视觉下落） */
+  shownChars: number;
+  /** 血量段数（basic/fast/power=1，armor=3） */
+  segments: number;
+  /** 剩余段数 */
+  segmentsRemaining: number;
+  /** 移动速度（半格/秒） */
+  speed: number;
+  /** 炮弹速度（半格/秒，Power 型更快） */
+  shellSpeed: number;
+  /** 是否携带道具（击毁后掉落） */
+  hasItem: boolean;
+  /** 上次开火时间戳 */
+  lastFireAt: number;
+  /** 上次随机转向时间戳 */
+  lastTurnAt: number;
+  /** 受击闪烁截止时间 */
+  flashUntil?: number;
+}
+
+/** 炮弹 / 导弹弹种 */
+export type ShellKind = 'shell' | 'missile';
+
+/** 弹丸实体（PLAN §14.5 / §14.8 / §14.16） */
+export interface TankShell {
+  id: number;
+  kind: ShellKind;
+  /** 发射者：玩家 or 敌方 */
+  owner: 'player' | 'enemy';
+  /** 当前位置（半格单位，允许浮点） */
+  halfRow: number;
+  halfCol: number;
+  /** 当前飞行方向 */
+  direction: TankDirection;
+  /** 飞行速度（半格/秒） */
+  speed: number;
+  /** 发射时间戳（TTL 用） */
+  createdAt: number;
+  /** 导弹目标敌坦克 id（仅 player missile） */
+  targetId?: number;
+  /** 导弹 BFS 路径节点（半格坐标序列） */
+  waypoints?: { halfRow: number; halfCol: number }[];
+  /** 当前正在前往的 waypoint 索引 */
+  waypointIndex?: number;
+  /** 是否为终结导弹（扩大预算 M′，无视其他坦克遮挡与对消） */
+  isFinisher?: boolean;
+  /** 哑弹（打错字符，零伤害） */
+  miss?: boolean;
+  /** 哑弹携带的错字符（✗ 飘字用） */
+  char?: string;
+  /** 发射时玩家火力等级（决定破砖/破钢能力） */
+  fireLevel?: number;
+}
+
+/** 道具类型（PLAN §14.9） */
+export type TankItemKind = 'star' | 'helmet' | 'shovel' | 'tank';
+
+/** 场景中的道具实体 */
+export interface TankItemEntity {
+  id: number;
+  kind: TankItemKind;
+  halfRow: number;
+  halfCol: number;
+  /** 闪烁动画用创建时间戳 */
+  createdAt: number;
+  /** 生存截止时间戳（超时消失） */
+  expiresAt: number;
+}
+
 // 词库与记忆曲线相关类型
 export type Difficulty = 1 | 2 | 3 | 4 | 5;
 export type MasteryLevel = 'new' | 'learning' | 'reviewing' | 'mastered';
@@ -216,7 +381,7 @@ export interface TrainingSession {
 
 export interface GameSession {
   type: 'game';
-  mode: 'falling' | 'shooter' | 'zombie';
+  mode: 'falling' | 'shooter' | 'zombie' | 'tank';
   startedAt: number;
   duration: number;
   score: number;

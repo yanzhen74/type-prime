@@ -47,6 +47,7 @@ const SESSION_MODE_LABELS: Record<string, string> = {
   falling: '单词掉落',
   shooter: '闯关射击',
   zombie: '僵尸大战',
+  tank: '坦克大战',
 };
 
 /** 最近练习展示条数 */
