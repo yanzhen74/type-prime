@@ -48,6 +48,7 @@ const SESSION_MODE_LABELS: Record<string, string> = {
   shooter: '闯关射击',
   zombie: '僵尸大战',
   tank: '坦克大战',
+  ascii: '字符艺术画',
 };
 
 /** 最近练习展示条数 */

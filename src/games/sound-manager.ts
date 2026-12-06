@@ -18,6 +18,7 @@ export type GameSfx =
   | 'key'
   | 'error'
   | 'destroy'
+  | 'line'
   | 'levelup'
   | 'hurt'
   | 'heal'
@@ -53,6 +54,7 @@ export const SFX_SPECS: Record<GameSfx, SfxSpec> = {
   key: { wave: 'triangle', freq: 880, freqEnd: 1174, duration: 45, gain: 0.05 },
   error: { wave: 'sawtooth', freq: 220, freqEnd: 140, duration: 140, gain: 0.08 },
   destroy: { wave: 'square', freq: 520, freqEnd: 120, duration: 180, gain: 0.09 },
+  line: { wave: 'triangle', freq: 660, freqEnd: 990, duration: 120, gain: 0.07 },
   levelup: { wave: 'triangle', freq: 523, freqEnd: 1046, duration: 260, gain: 0.09 },
   hurt: { wave: 'sawtooth', freq: 180, freqEnd: 80, duration: 220, gain: 0.11 },
   heal: { wave: 'sine', freq: 660, freqEnd: 990, duration: 200, gain: 0.07 },

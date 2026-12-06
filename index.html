@@ -439,18 +439,33 @@
         <section id="panel-extra" class="panel">
           <div class="game-info">
             <span>分数：<strong id="extra-score">0</strong></span>
-            <span>生命：<strong id="extra-lives">3</strong></span>
+            <span
+              ><span id="extra-lives-label">生命</span>：<strong id="extra-lives">3</strong></span
+            >
             <span>关卡：<strong id="extra-level">1</strong></span>
-            <span>火力：<strong id="extra-fire">Lv1</strong></span>
-            <span>剩余敌军：<strong id="extra-enemies">20</strong></span>
-            <span>击毁：<strong id="extra-kills">0</strong></span>
-            <span>对消：<strong id="extra-interceptions">0</strong></span>
+            <span
+              ><span id="extra-fire-label">火力</span>：<strong id="extra-fire">Lv1</strong></span
+            >
+            <span
+              ><span id="extra-enemies-label">剩余敌军</span>：<strong id="extra-enemies"
+                >20</strong
+              ></span
+            >
+            <span
+              ><span id="extra-kills-label">击毁</span>：<strong id="extra-kills">0</strong></span
+            >
+            <span
+              ><span id="extra-interceptions-label">对消</span>：<strong id="extra-interceptions"
+                >0</strong
+              ></span
+            >
             <span>准确率：<strong id="extra-accuracy">100%</strong></span>
           </div>
           <div class="game-settings">
-            <label for="extra-game-mode">游戏 <kbd>Ctrl+Shift+1</kbd>：</label>
+            <label for="extra-game-mode">游戏 <kbd>Ctrl+Shift+1/2</kbd>：</label>
             <select id="extra-game-mode">
               <option value="tank">坦克大战</option>
+              <option value="ascii">字符艺术画</option>
             </select>
             <label for="extra-start-level">起始关卡 <kbd>Ctrl+↑↓</kbd>：</label>
             <select id="extra-start-level">
@@ -474,7 +489,7 @@
             <button id="extra-btn-pause">暂停 <kbd>Ctrl+P</kbd></button>
             <button id="extra-btn-reset">重置 <kbd>Esc</kbd></button>
           </div>
-          <p class="game-tip">
+          <p class="game-tip" id="extra-game-tip">
             <kbd>↑↓←→</kbd>
             移动坦克并转向瞄准；输入敌坦克上方的单词逐字开火，打完最后一字发射必杀导弹；
             无激活目标时任意字母沿炮口轰砖削钢（自家基地免疫）。<kbd>Enter</kbd> 开始，<kbd
@@ -611,15 +626,27 @@
               </table>
             </div>
             <div class="help-section">
-              <h4>扩展游戏 · 坦克大战</h4>
+              <h4>扩展游戏 · 坦克大战 / 字符艺术画</h4>
               <table>
                 <tr>
+                  <td><kbd>Ctrl+Shift+1/2</kbd></td>
+                  <td>切换扩展游戏：坦克大战 / 字符艺术画</td>
+                </tr>
+                <tr>
                   <td><kbd>↑↓←→</kbd></td>
-                  <td>移动坦克（转向即瞄准，炮口朝向决定弹种）</td>
+                  <td>坦克大战：移动坦克（转向即瞄准，炮口朝向决定弹种）</td>
                 </tr>
                 <tr>
                   <td>字母键</td>
-                  <td>输入激活敌坦克的单词逐字开火；打完最后一字发射必杀导弹</td>
+                  <td>坦克大战：输入激活敌坦克的单词逐字开火；打完最后一字发射必杀导弹</td>
+                </tr>
+                <tr>
+                  <td>逐字符输入</td>
+                  <td>字符艺术画：按行敲出字符点亮画作，行尾自动换行；空格需真实输入</td>
+                </tr>
+                <tr>
+                  <td><kbd>Backspace</kbd></td>
+                  <td>字符艺术画：回退当前行最近一个字符（已完成行锁定）</td>
                 </tr>
                 <tr>
                   <td><kbd>Enter</kbd></td>
@@ -634,12 +661,8 @@
                   <td>重置游戏</td>
                 </tr>
                 <tr>
-                  <td><kbd>Ctrl+Shift+1</kbd></td>
-                  <td>切换扩展游戏（当前仅坦克大战）</td>
-                </tr>
-                <tr>
                   <td><kbd>Ctrl+↑↓</kbd></td>
-                  <td>起始关卡 ±1（1–10 循环）</td>
+                  <td>起始关卡 ±1（1–10 循环；字符艺术画即起始画作）</td>
                 </tr>
                 <tr>
                   <td><kbd>Ctrl+Shift+5</kbd></td>

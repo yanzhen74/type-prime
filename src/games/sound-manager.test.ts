@@ -134,6 +134,7 @@ describe('SFX_SPECS 音色表', () => {
     'miss',
     'miss-hit',
     'splat',
+    'line',
   ];
 
   it('覆盖全部音效名且参数合法', () => {

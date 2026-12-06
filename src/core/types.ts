@@ -302,6 +302,53 @@ export interface TankItemEntity {
   expiresAt: number;
 }
 
+// ── 字符艺术画（extra 面板第二模式，规格见 PLAN.md §15）────────────────
+
+/** 字符艺术画画作（数据与校验器同属 ascii-art.ts，PLAN §15.5） */
+export interface AsciiArtwork {
+  id: string;
+  name: string;
+  /** 等宽字符画行矩阵（行宽已对齐；仅小写字母/数字/空格/标准符号） */
+  lines: string[];
+  /** 难度序号 1–10（画廊顺序即难度递进） */
+  difficulty: number;
+}
+
+/** 字符艺术画游戏状态（PLAN §15.3） */
+export interface AsciiState extends GameBaseState {
+  /** 当前画作 id */
+  artworkId: string;
+  /** 当前画作名（HUD 标题栏） */
+  artworkName: string;
+  /** 当前行下标（0 起） */
+  lineIndex: number;
+  /** 当前行内已输入字符数 */
+  charIndex: number;
+  /** 本幅已完成行数 */
+  linesDone: number;
+  /** 本幅总行数 */
+  totalLines: number;
+  /** 本幅已点亮字符数 */
+  litChars: number;
+  /** 累计正确字符数（跨画作，精确准确率口径） */
+  correctChars: number;
+  /** 当前连击（连续正确字符数） */
+  combo: number;
+  maxCombo: number;
+  /** 墨水 0–100（归零即失败；lives 字段同步承载） */
+  ink: number;
+  /** 累计完成画作数（10 幅胜利） */
+  levelsCleared: number;
+  /** 是否胜利 */
+  victory?: boolean;
+  /** 装裱间奏截止时间戳（存在期间不接受输入，update 到点自动加载下一幅） */
+  artRevealUntil?: number;
+  /** 最近一次行完成时间戳（行扫光反馈） */
+  lineFlashAt?: number;
+  /** 浮动提示（里程碑 / 行完成 / 装裱） */
+  effects: { x: number; y: number; at: number; text: string }[];
+}
+
 // 词库与记忆曲线相关类型
 export type Difficulty = 1 | 2 | 3 | 4 | 5;
 export type MasteryLevel = 'new' | 'learning' | 'reviewing' | 'mastered';
@@ -381,7 +428,7 @@ export interface TrainingSession {
 
 export interface GameSession {
   type: 'game';
-  mode: 'falling' | 'shooter' | 'zombie' | 'tank';
+  mode: 'falling' | 'shooter' | 'zombie' | 'tank' | 'ascii';
   startedAt: number;
   duration: number;
   score: number;

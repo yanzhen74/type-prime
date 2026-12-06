@@ -264,3 +264,25 @@
 - ✅ **阶段 7 收尾**：**文档同步**——`README.md` 补扩展游戏（坦克大战）简介与功能特性、项目结构新增 4 个 `tank-*.ts`（`tank-battle-game`/`tank-maps`/`tank-controls`/`tank-ai`）、`games/` 注释改「指法游戏与扩展游戏」、快捷键口径校正为 `Ctrl+1~5`（训练 / 单词掉落 / 词库 / 排行榜 / 扩展游戏），PLAN §14 与 PROGRESS §8.2 已随各阶段同步；**清理**——删除 8 个未跟踪临时产物（5 张冒烟截图 `smoke-0*.png` + 3 个 2026-11-22 旧快照 `PLAN.tmp.md`/`staged-plan-check.md`/`staged-progress-check.md`，均已被现行 PLAN/PROGRESS 覆盖）并 `taskkill` 停掉本地验证服务器（端口 8931）；**最终四件套** format / lint / test（24 文件 530 例）/ build + format:check 全绿。本地 no-store 浏览器验证已在**阶段 6 冒烟测试**完成（Ctrl+5 切面板 / canvas 渲染地图 / 开局 HUD 生命3·关卡1·敌军20 / 打字开火分数与击毁递增 / 方向键移动 / Ctrl+1·2·5 切换回归 / F1 帮助扩展段 / 玩家被毁触发结算弹窗证明 `onExtraGameOver`→`recordSession` 全链路 / 零控制台报错），阶段 7 仅改动文档（README/PROGRESS）、无功能代码变更，构建产物一致。**坦克大战 7 阶段全部交付完成。**
 - ✅ **视觉复刻（NES《Battle City》像素美术）**：用户反馈旧渲染「太丑」要求一比一复刻，新建纯精灵库 `src/games/tank-sprites.ts`（`BC` NES 世界色板恒定 + 16×16 归一化网格：running-bond 错缝砖墙 / 四瓣铆钉钢墙 / 水底 + 两帧浪尖 / 黑龛白鹰徽大本营 + 沦陷残破旗标 / 履带滚动坦克 + 炮塔炮管舱盖 / 无敌旋转护盾 / 亮芯炮弹 + 尾翼尾焰导弹 / 出生星 / 三阶段爆炸 / 四型道具图标）+ `tank-sprites.test.ts` 录制 ctx 单测；`tank-battle-game.ts` 接入精灵库重绘地形 / 玩家 / 敌 / 弹丸 / 道具，新增私有 `bursts` 视觉字段（出生星 / 爆炸 / 基地大爆，不进 `TankState`）+ 动态层水浪与 bursts pass，删除旧 `enemyColor`/`ITEM_VISUAL`/`drawBrickDamage`，砖破坏缺口改 `pal.board` 修主题 bug，基地沦陷补 `layers.invalidate()`；`index.html` cache-buster `?v=9→10`。设计详见 PLAN.md §14.19。验证：format / lint / test（**25 文件 553 例**）/ build 全绿 + 本地 no-store 浏览器实测（Ctrl+5 切面板 / 开局地图砖钢水鹰徽 / 金黄履带玩家 + 银灰履带敌 / 打字开火炮弹导弹飞行 / 砖墙轰出缺口 / 爆炸与出生星 / 零控制台报错），截图 `screenshot-a-battlefield.png`/`screenshot-b-projectile.png`/`screenshot-c-battle.png` 留证。
 - ✅ **碰撞修复（坦克陷墙半格）**：用户反馈「坦克可以走在砖墙里」。根因：`canTankOccupy` 旧 `+1` 口径在**浮点移动位置**少算坦克前缘半格（坦克物理范围实为 `[halfRow, halfRow+2)`），致坦克停位时陷进墙半格。改为 `floor(h/2)..floor((h+2-1e-6)/2)`（ε 保贴墙齐平整数位合法、浮点前缘探入墙格即判挡），玩家/敌方/出生点共用该单一碰撞源一次修齐；新增回归单测「小数位置前缘探入墙格即判挡」（贴墙齐平 true / 4.5、4.99、7.5 等浮点探入 false）。`index.html` cache-buster `?v=10→11`。口径详见 PLAN.md §14.2。验证：format / lint / test（**25 文件 554 例**）/ build 全绿 + 本地 no-store 浏览器目视（about:blank→全新加载强制模块图重建；玩家右撞/上撞砖墙均贴边齐平不压砖、敌坦克无陷墙、零控制台报错），截图 `screenshot-A-right-collision.png`/`screenshot-B-up-collision.png`/`screenshot-C-enemy-tanks.png` 留证。
+
+## 9. 扩展游戏 · 字符艺术画（已交付，v0.7.0）
+
+用户提出新玩法「字符艺术画」：背景是一幅字符艺术画，玩家通过键盘逐字符把它生成/点亮出来，按行输入、行尾自动换行（参照文章练习语义）。完整规格留底于 **PLAN.md 第 15 节**。
+
+**玩法定位**：扩展面板（`Ctrl+5`）第二模式，与坦克大战并列，下拉 `#extra-game-mode` + `Ctrl+Shift+2` 切换；共用 `#extra-game-canvas`(520×520) / `#extra-game-input` / `extraGame` 子类联合类型字段，不改基类引用。
+
+**核心机制**：
+
+- 蓝图稿常驻预显（淡色整幅预读，降认知负荷），逐字符敲对即点亮；行尾自动换行无需 Enter；空格真实输入（`expectedChar()===' '` 路由 `handleChar(' ')`），期望空格显 `␣` 占位、对照条显 `·`。
+- 墨水机制：错 -2 / 完成行 +3 / 完成幅回满，归零失败「墨尽画毁」；连击里程碑每 25 +100（按已发放最大值去重防刷分）；退格回退当前行并扣回逐字符分（已完成行锁定）。
+- 装裱间奏 1.4s（`artRevealUntil` 标志 + `update(now)` 注入时间推进，门控输入）后自动加载下一幅；10 幅手绘画廊（小帆船→巨龙）难度递进、循环取画，累计完成 10 幅胜利「画廊落成！」。
+
+**交付清单**：
+
+- `types.ts` 新增 `AsciiArtwork` / `AsciiState`，`GameSession.mode` 加 `'ascii'`。
+- `ascii-art.ts`：10 幅手绘等宽字符画 + `normalizeArtwork`(padEnd 对齐) + `validateAsciiArt`(行/列/字符集校验) + `asciiArtForLevel`(循环取画)；`ascii-art.test.ts` 15 例。
+- `ascii-art-game.ts`：`AsciiArtGame extends GameEngine<AsciiState>`，分层渲染（蓝图稿静态层 + 点亮/光标/粒子/飘字动态层）、墨水条、装裱/胜利/失败遮罩；`ascii-art-game.test.ts` 24 例。
+- `sound-manager.ts` 加 `'line'` 音效（行完成），`AsciiSfx ⊆ GameSfx`，`sound-manager.test.ts` 音色表覆盖更新。
+- 接线：`main.ts`（`extraGame: TankBattleGame | AsciiArtGame`、`createExtraGame` 分支、`onExtraGameUpdate`/`onExtraGameOver` 按 `'ink' in state` 收窄、`syncExtraHudLabels` 切换 HUD 标签与提示、`Ctrl+Shift+2`、`TankControls.isActive` 加坦克模式门控、设置读写校验加 ascii）；`index.html`（HUD label 加 id、ascii option、tip id、帮助节）；`stats-view.ts` 加 `ascii: '字符艺术画'`。
+
+**验证**：format / lint / test（**27 文件 593 例全绿**）/ build 四道门全绿；本地 no-store 服务器浏览器实测产物新鲜（`dist/games/ascii-art-game.js` transferSize>0、main.js 含 ascii 接线、index.html 含字符艺术画选项）。用户试玩反馈「太好玩了」，发版 v0.7.0。

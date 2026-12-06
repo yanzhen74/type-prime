@@ -1045,3 +1045,51 @@ type-prime/
 - **bursts 私有视觉字段**：`TankBurst{x,y,at,kind:'explosion'|'spawn'|'base',size}` 不进 `TankState`（零类型 / 逻辑测试改动），坐标半格中心；`spawnEnemy`/`killEnemy`/`onPlayerHit`/基地沦陷挂钩 `spawnBurst`，`update` 每帧 `pruneBursts`；计时统一 `frameNow`。
 - **分层**：静态层 `drawTerrain` 绘地形 + 银灰屏幕框；动态层顺序「水浪 → 玩家 → 敌 → 弹丸 → 道具 → bursts → 浮动字 → 激活标识」。
 - **测试**：`tank-sprites.test.ts` 用「录制 ctx」（捕获 fillRect / fillStyle / arc / rotate）断言各精灵几何与配色（错缝 / 铆钉数 / 水波两帧互异 / 鹰徽完整 vs 残破 / 坦克旋转角与白闪与履带 offset / 弹丸敌我哑弹异色 / 导弹终结更大 / 出生星 t=0.5 半径最大 / 爆炸三阶段 / 道具四型互异与灭相位零绘制）。
+
+## 15. 扩展游戏第二模式：字符艺术画（ASCII Art，extra 面板 Ctrl+Shift+2）
+
+> **状态：已编码交付。** 用户口径：「背景是一幅字符艺术画，需要用户通过键盘生成；按行打就行，自动换行，跟文章一样。」本节为唯一有效口径。
+
+### 15.1 定位与核心循环
+
+- **定位**：extra 面板第二个游戏（`mode: 'ascii'`），与坦克大战共用 `#extra-game-canvas`(520×520)、`#extra-game-input`、`extraGame` 联合类型字段与三方焦点互斥；**不新建面板**。创作向放松玩法：逐字符「点亮」一幅字符艺术画，打字即作画。
+- **核心循环**：选画（起始关卡 1–10 = 画廊第 N 幅）→ 蓝图稿常驻 → 逐字符输入点亮当前行 → 行尾**自动换行**（无需 Enter，同文章练习 `autoAdvancePastNewlines` 语义）→ 整幅完成进入 1.4s「装裱」间奏 → 自动加载下一幅 → 累计完成 **10 幅**判定胜利（关卡目标制，沿用 §10 决策）。
+- **失败条件**：「墨水」机制——初始 100%，每错 1 字符 −2%，每完成一行 +3%（封顶 100），每完成一幅回满；归零即「墨尽画毁」失败结算。失误不扣命但耗墨，行完成回补构成正反馈闭环（呼应「升关回补」决策）。
+
+### 15.2 输入判定（沿用家族全部既有决策）
+
+- **逐字符严格匹配，错不推进**（与四个既有游戏一致；文章练习的「错了也推进」不沿用）：错误 = mistakes+1、combo 清零、墨水 −2、光标红闪 + 抖动 + `error` 音效；必须敲对才前进。
+- **空格真实输入**（§10 空格决策，含行首缩进）：`expectedChar()` 覆写返回当前行下一期望字符，main.ts 既有 Space 双语义路由自动生效；期望空格时打字条光标内显示可见占位符 `␣`（免输入占位教训：推进必须有可见解释）。
+- **字符集约束**：画作仅使用小写字母 / 数字 / 空格 / 标准符号（main.ts input 事件 `toLowerCase()` 口径，与既有游戏一致）；数据校验器强制。
+- **Enter 运行中无操作**（自动换行已覆盖）；**Backspace 仅当前行内回退**：撤销最近点亮字符，score −10、correctChars −1、combo −1（不清零）；已完成行锁定不可回退。
+- **防刷分**：逐字符固定 +10（退格可扣回，净零）；行完成 +50 与画作完成 +200 锁定不可退；连击里程碑（每 25 连击 +100）按已发放最大里程碑去重，退格回落再涨回不重复发放。
+
+### 15.3 计分与状态（AsciiState）
+
+- 正确字符 +10、combo+1、correctChars+1；行完成 +50、linesDone+1、墨水 +3；画作完成 +200、levelsCleared+1、墨水回满；里程碑每 25 连击 +100（`heal` 音效 + 飘字）。
+- `AsciiState extends GameBaseState`：`artworkId/artworkName/lineIndex/charIndex/linesDone/totalLines/litChars(本幅已点亮)/correctChars(累计)/combo/maxCombo/ink(0–100)/levelsCleared/victory?/artRevealUntil?(装裱间奏截止，存在即不接受输入)/lineFlashAt?/effects[]`。`lives` 字段复用承载墨水整数百分比。
+- **装裱间奏门控**：`acceptsInput()` 覆写 = 基类门控 && `artRevealUntil === undefined`；`update(now)` 内 `now >= artRevealUntil` 时清除间奏并加载下一幅（帧内计时不变量：统一注入 now，dt 哨兵 −1，onResume 重置 lastUpdateAt）。
+- **HUD 映射**（extra 面板 label 按模式切换）：生命→墨水（`87%`）、火力→连击（`x12`）、剩余敌军→剩余行、击毁→已绘字符、对消→完成画作；分数/关卡/准确率不变；准确率走 `correctChars` 精确口径。
+
+### 15.4 渲染（分层渲染底座）
+
+- **静态层**（paintStatic，palette 对象引用作缓存指纹）：board 底 + 稿纸点阵 + 双线画框 + **整幅蓝图稿**（全部字符 `muted` alpha≈0.16 常驻，全候选文本常驻决策：余光可预读后续行）。换画作 / 换主题须 `layers.invalidate()`。
+- **动态层**每帧顺序：已点亮字符（`success` 饱和色，新点亮 200ms 内从 `ink` 白渐隐回 success，litAt 表为私有表现层字段不进 state）→ 当前行底衬（accentSoft 低透明矩形 + 行首 ▶）与待输入字符（`ink` 中亮，比蓝图亮一档形成三层明度：蓝图 < 当前行待输入 < 已点亮）→ 闪烁光标块（期望空格显示 ␣）→ 粒子 → 顶部标题栏（画作名 + 第 N/10 幅 · 行进度 + 墨水条 success→warn→danger）→ 底部打字条（当前行逐字符对照：已输入 success / 光标块 / 未输入 ink 半透）→ 倒计时/暂停/结算遮罩。
+- **布局**：cellW=12 / cellH=18 / 14px monospace，textAlign=center + textBaseline=middle 逐字符画在格中心（不依赖 measureText，jsdom 友好）；画作区 ≤36 列 ×20 行居中；顶部标题栏 40px、底部打字条 70px。
+- **粒子**（ParticleSystem 注入 rng）：点亮 `hit` 小火花、行完成自定义扫光环、画作完成 `levelup` 彩带、失败 `splat` 洇墨烟团；`onReset` 清空粒子池与 litAt 表。
+- **音效**：新增 `GameSfx 'line'`（行完成，triangle 660→990 / 120ms）；点亮 `key`、错误 `error`、画作完成 `levelup`、里程碑 `heal`、开始 `start`、结算 `gameover`（覆写 gameOver 先发音效再 super，家族统一入口）。`AsciiSfx` 子集类型 + `onSfx` 钩子，不持有 SoundManager 引用。
+
+### 15.5 画廊数据（src/games/ascii-art.ts）
+
+- 10 幅手写字符画，难度递进（行数 8→20、列宽 ≤36、符号种类递增）：小帆船 / 猫咪 / 热气球 / 火箭 / 熊猫 / 机器人 / 城堡 / 音符 / 凤凰 / 巨龙。
+- `AsciiArtwork{id,name,lines,difficulty}` 类型集中在 core/types.ts；`validateAsciiArt` 校验：非空、行宽一致（自动 padEnd 对齐）、字符集合法、行数 ≤20 / 列宽 ≤36；`asciiArtForLevel(level)` 按 `(level-1)%10` 循环取画。校验器与数据同模块，逐幅单测。
+
+### 15.6 接线触点清单（沿用多模式接线不变量）
+
+1. core/types.ts：AsciiArtwork / AsciiState / GameSession.mode 加 `'ascii'`。
+2. src/games/ascii-art.ts + ascii-art-game.ts（继承 GameEngine，位置参数构造签名对齐同族）+ 各同名 .test.ts。
+3. sound-manager.ts：GameSfx 与 SFX_SPECS 补 `'line'`。
+4. index.html：`#extra-game-mode` 增 option；HUD 五个 label 加 id 供按模式改写；`#extra-game-tip` 加 id；帮助弹窗扩展游戏节补 ASCII 说明与 Ctrl+Shift+1/2。
+5. main.ts：ExtraGameSettings.mode 联合 `'tank'|'ascii'`、EXTRA_GAME_MODE_CODES 加 Digit2、extraGame 联合类型、createExtraGame 分支、read/loadExtraSettings 模式校验、HUD label/提示文案按模式切换、onExtraGameOver 按状态类型分支 recordSession（mode:'ascii'）、TankControls.isActive 加 `mode==='tank'` 门控（ascii 模式放行裸方向键）。
+6. stats-view.ts：SESSION_MODE_LABELS 加 `ascii: '字符艺术画'`。
+7. 设置变更/模式切换一律重建实例（先 reset 旧实例停循环）；起始关卡对 ascii 语义 = 起始画作序号。

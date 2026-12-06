@@ -5,6 +5,7 @@ import { TypingShooterGame } from './games/typing-shooter-game.js';
 import { ZombieTypingGame } from './games/zombie-typing-game.js';
 import { TankBattleGame } from './games/tank-battle-game.js';
 import { TankControls } from './games/tank-controls.js';
+import { AsciiArtGame } from './games/ascii-art-game.js';
 import { TypingEngine } from './core/input.js';
 import { TrainPanel } from './train/train-panel.js';
 import { VocabularyBank } from './vocab/vocabulary.js';
@@ -13,7 +14,7 @@ import { VocabPanel } from './vocab/vocab-panel.js';
 import { Dialog } from './core/dialog.js';
 import { SoundManager, type GameSfx } from './games/sound-manager.js';
 import { ThemeManager, isThemeName } from './render/theme.js';
-import type { GameBaseState, TankState } from './core/types.js';
+import type { GameBaseState, TankState, AsciiState } from './core/types.js';
 
 /** 游戏难度设置（持久化到 localStorage） */
 interface GameSettings {
@@ -36,10 +37,10 @@ const DEFAULT_GAME_SETTINGS: GameSettings = {
   sound: true,
 };
 
-/** 扩展游戏设置（持久化到 localStorage；当前仅坦克大战，为后续扩展预留） */
+/** 扩展游戏设置（持久化到 localStorage；坦克大战 / 字符艺术画） */
 interface ExtraGameSettings {
-  /** 扩展游戏模式：当前仅坦克大战 */
-  mode: 'tank';
+  /** 扩展游戏模式：坦克大战 / 字符艺术画 */
+  mode: 'tank' | 'ascii';
   startingLevel: number;
 }
 
@@ -53,6 +54,7 @@ const DEFAULT_EXTRA_GAME_SETTINGS: ExtraGameSettings = {
 /** Ctrl+Shift+数字 → 扩展游戏模式（用 e.code；与游戏面板/训练子标签构成第三处同名键） */
 const EXTRA_GAME_MODE_CODES: Record<string, ExtraGameSettings['mode']> = {
   Digit1: 'tank',
+  Digit2: 'ascii',
 };
 
 /** Ctrl+Shift+数字 → 游戏模式（用 e.code 避开 Shift 改变 e.key 的布局差异） */
@@ -75,6 +77,12 @@ const SPEED_STEPS = [0.5, 0.75, 1, 1.5, 2];
 /** 设置行提示位默认文案与快捷键闪现时长 */
 const GAME_SETTINGS_HINT_DEFAULT = '设置变更后自动重置游戏';
 const GAME_SETTINGS_HINT_TTL = 1500;
+
+/** 扩展面板玩法提示（按模式切换；含 kbd 标注） */
+const EXTRA_TIP_TANK =
+  '<kbd>↑↓←→</kbd> 移动坦克并转向瞄准；输入敌坦克上方的单词逐字开火，打完最后一字发射必杀导弹；无激活目标时任意字母沿炮口轰砖削钢（自家基地免疫）。<kbd>Enter</kbd> 开始，<kbd>Ctrl+P</kbd> 暂停，<kbd>Esc</kbd> 重置，<kbd>Ctrl+Shift+5</kbd> 音效开关。守住底部大本营，累计通关 10 关获胜！';
+const EXTRA_TIP_ASCII =
+  '逐字符敲出当前行即可点亮字符画，行尾自动换行（无需 Enter）；空格须真实输入，<kbd>Backspace</kbd> 回退当前行。失误耗墨水、完成行回墨，墨水归零即失败。<kbd>Enter</kbd> 开始，<kbd>Ctrl+P</kbd> 暂停，<kbd>Esc</kbd> 重置。累计完成 10 幅画作落成画廊！';
 
 class App {
   private storage: UserProgress;
@@ -128,7 +136,7 @@ class App {
 
   // ── 扩展游戏面板（当前：坦克大战；独立实例与输入，PLAN §14.12）──────────────
   /** 扩展游戏实例（独立于游戏面板 game，避免两面板模式切换互相干扰） */
-  private extraGame: TankBattleGame;
+  private extraGame: TankBattleGame | AsciiArtGame;
   /** 方向键按住状态通道（字符走 TypingEngine、方向走此模块，main.ts 统一分发） */
   private extraControls: TankControls;
   private extraInput = document.getElementById('extra-game-input') as HTMLInputElement;
@@ -152,8 +160,8 @@ class App {
   private extraBtnStart = document.getElementById('extra-btn-start') as HTMLButtonElement;
   private extraBtnPause = document.getElementById('extra-btn-pause') as HTMLButtonElement;
   private extraBtnReset = document.getElementById('extra-btn-reset') as HTMLButtonElement;
-  /** 缓存最近一帧坦克状态（游戏结束写回统计用；引用为引擎内部活对象） */
-  private lastExtraState: TankState | null = null;
+  /** 缓存最近一帧扩展游戏状态（游戏结束写回统计用；引用为引擎内部活对象） */
+  private lastExtraState: TankState | AsciiState | null = null;
   /** 本局开始时间戳（写回 GameSession.duration） */
   private extraGameStartedAt = 0;
 
@@ -206,8 +214,12 @@ class App {
     const extraSettings = this.loadExtraSettings();
     this.applyExtraSettingsToControls(extraSettings);
     this.extraControls = new TankControls({
-      // 仅扩展面板激活且焦点不在设置控件时拦截方向键，避免抢下拉的 ↑↓ 导航
-      isActive: () => this.isExtraPanelActive() && !this.extraControlFocused,
+      // 仅扩展面板激活、焦点不在设置控件且当前为坦克模式时拦截方向键
+      // （字符艺术画无方向键语义，放行供页面滚动；亦避免抢下拉的 ↑↓ 导航）
+      isActive: () =>
+        this.isExtraPanelActive() &&
+        !this.extraControlFocused &&
+        this.extraGameModeSelect.value === 'tank',
     });
     this.extraControls.attach();
     this.extraGame = this.createExtraGame(extraSettings);
@@ -828,10 +840,18 @@ class App {
     }
   }
 
-  /** 按扩展设置构造坦克大战实例（注入共享方向键通道与音效/主题回调） */
-  private createExtraGame(settings: ExtraGameSettings): TankBattleGame {
-    const onUpdate = (state: TankState) => this.onExtraGameUpdate(state);
+  /** 按扩展设置构造对应模式实例（注入方向键通道与音效/主题回调） */
+  private createExtraGame(settings: ExtraGameSettings): TankBattleGame | AsciiArtGame {
     const onGameOver = (score: number) => this.onExtraGameOver(score);
+    if (settings.mode === 'ascii') {
+      const onUpdate = (state: AsciiState) => this.onExtraGameUpdate(state);
+      return new AsciiArtGame('extra-game-canvas', onUpdate, onGameOver, {
+        startingLevel: settings.startingLevel,
+        onSfx: this.gameSfxHandler(),
+        getPalette: this.theme.provider(),
+      });
+    }
+    const onUpdate = (state: TankState) => this.onExtraGameUpdate(state);
     return new TankBattleGame('extra-game-canvas', onUpdate, onGameOver, {
       startingLevel: settings.startingLevel,
       controls: this.extraControls,
@@ -887,17 +907,18 @@ class App {
     });
   }
 
-  /** 设置变更：持久化并重建坦克大战实例（先停旧循环，避免两实例同绘一 canvas） */
+  /** 设置变更：持久化并重建扩展游戏实例（先停旧循环，避免两实例同绘一 canvas） */
   private handleExtraSettingChange(): void {
     const settings = this.readExtraSettings();
     this.saveExtraSettings(settings);
     this.extraGame.reset();
     this.extraControls.clear();
     this.extraGame = this.createExtraGame(settings);
+    this.syncExtraHudLabels(settings.mode);
     this.extraGame.redraw();
   }
 
-  /** Ctrl+Shift+1：切换扩展游戏（当前仅坦克大战，为后续扩展预留） */
+  /** Ctrl+Shift+1/2：切换扩展游戏（坦克大战 / 字符艺术画） */
   private setExtraModeByShortcut(mode: ExtraGameSettings['mode']): void {
     this.extraGameModeSelect.value = mode;
     this.handleExtraSettingChange();
@@ -953,7 +974,10 @@ class App {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ExtraGameSettings>;
         return {
-          mode: parsed.mode === 'tank' ? 'tank' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
+          mode:
+            parsed.mode === 'tank' || parsed.mode === 'ascii'
+              ? parsed.mode
+              : DEFAULT_EXTRA_GAME_SETTINGS.mode,
           startingLevel: this.clampStartingLevel(parsed.startingLevel),
         };
       }
@@ -970,11 +994,28 @@ class App {
   private applyExtraSettingsToControls(settings: ExtraGameSettings): void {
     this.extraGameModeSelect.value = settings.mode;
     this.extraStartLevel.value = String(settings.startingLevel);
+    this.syncExtraHudLabels(settings.mode);
+  }
+
+  /** 按扩展模式切换 HUD 标签与玩法提示（坦克大战 / 字符艺术画语义不同） */
+  private syncExtraHudLabels(mode: ExtraGameSettings['mode']): void {
+    const ascii = mode === 'ascii';
+    const setLabel = (id: string, text: string): void => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setLabel('extra-lives-label', ascii ? '墨水' : '生命');
+    setLabel('extra-fire-label', ascii ? '连击' : '火力');
+    setLabel('extra-enemies-label', ascii ? '剩余行' : '剩余敌军');
+    setLabel('extra-kills-label', ascii ? '已绘字符' : '击毁');
+    setLabel('extra-interceptions-label', ascii ? '完成画作' : '对消');
+    const tip = document.getElementById('extra-game-tip');
+    if (tip) tip.innerHTML = ascii ? EXTRA_TIP_ASCII : EXTRA_TIP_TANK;
   }
 
   private readExtraSettings(): ExtraGameSettings {
     return {
-      mode: this.extraGameModeSelect.value === 'tank' ? 'tank' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
+      mode: this.extraGameModeSelect.value === 'ascii' ? 'ascii' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
       startingLevel: this.clampStartingLevel(this.extraStartLevel.value),
     };
   }
@@ -1039,16 +1080,24 @@ class App {
     });
   }
 
-  private onExtraGameUpdate(state: TankState): void {
+  private onExtraGameUpdate(state: TankState | AsciiState): void {
     this.lastExtraState = state;
     this.extraScoreEl.textContent = String(state.score);
-    this.extraLivesEl.textContent = String(state.playerLives);
     this.extraLevelEl.textContent = String(state.level);
-    this.extraFireEl.textContent = `Lv${state.player.fireLevel}`;
-    this.extraEnemiesEl.textContent = String(state.enemies.length + state.spawnQueue.length);
-    this.extraKillsEl.textContent = String(state.kills);
-    this.extraInterceptionsEl.textContent = String(state.interceptions);
     this.extraAccuracyEl.textContent = this.computeAccuracy(state);
+    if ('ink' in state) {
+      this.extraLivesEl.textContent = `${state.ink}%`;
+      this.extraFireEl.textContent = `x${state.combo}`;
+      this.extraEnemiesEl.textContent = String(state.totalLines - state.linesDone);
+      this.extraKillsEl.textContent = String(state.litChars);
+      this.extraInterceptionsEl.textContent = String(state.levelsCleared);
+    } else {
+      this.extraLivesEl.textContent = String(state.playerLives);
+      this.extraFireEl.textContent = `Lv${state.player.fireLevel}`;
+      this.extraEnemiesEl.textContent = String(state.enemies.length + state.spawnQueue.length);
+      this.extraKillsEl.textContent = String(state.kills);
+      this.extraInterceptionsEl.textContent = String(state.interceptions);
+    }
     this.extraBtnPause.innerHTML = state.isPaused
       ? '继续 <kbd>Ctrl+P</kbd>'
       : '暂停 <kbd>Ctrl+P</kbd>';
@@ -1065,11 +1114,12 @@ class App {
 
   private onExtraGameOver(score: number): void {
     const state = this.lastExtraState;
+    const isAscii = state !== null && 'ink' in state;
     this.storage.updateScore(score);
-    // 沿用 recordSession 写回坦克大战统计（模式标识 'tank'，PLAN §14.11）
+    // 沿用 recordSession 写回扩展游戏统计（模式标识 'tank' / 'ascii'）
     this.storage.recordSession({
       type: 'game',
-      mode: 'tank',
+      mode: isAscii ? 'ascii' : 'tank',
       startedAt: this.extraGameStartedAt || Date.now(),
       duration: this.extraGameStartedAt ? Math.max(0, Date.now() - this.extraGameStartedAt) : 0,
       score,
@@ -1077,9 +1127,12 @@ class App {
     });
     this.renderRank();
     let title = '游戏结束';
-    if (state?.victory) title = '通关胜利！';
-    else if (state?.baseDestroyed) title = '基地沦陷';
-    void this.alertUser(`坦克大战结束！得分：${score}`, title);
+    if (state?.victory) title = isAscii ? '画廊落成！' : '通关胜利！';
+    else if (isAscii && state !== null && state.ink <= 0) title = '墨尽画毁';
+    else if (!isAscii && state !== null && 'baseDestroyed' in state && state.baseDestroyed)
+      title = '基地沦陷';
+    const name = isAscii ? '字符艺术画' : '坦克大战';
+    void this.alertUser(`${name}结束！得分：${score}`, title);
     this.extraGameStartedAt = 0;
   }
 
