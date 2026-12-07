@@ -84,6 +84,17 @@ const EXTRA_TIP_TANK =
 const EXTRA_TIP_ASCII =
   '逐字符敲出当前行即可点亮字符画，行尾自动换行（无需 Enter）；空格须真实输入，<kbd>Backspace</kbd> 回退当前行。失误耗墨水、完成行回墨，墨水归零即失败。<kbd>Enter</kbd> 开始，<kbd>Ctrl+P</kbd> 暂停，<kbd>Esc</kbd> 重置。累计完成 10 幅画作落成画廊！';
 
+/**
+ * 输入字符归一：全角 ASCII（中文输入法全角模式）→ 半角，全角空格 → 普通空格。
+ * 字符艺术画含 / | \ ~ 等符号，IME 全角形态须还原才能命中期望字符。
+ */
+function normalizeInputChar(char: string): string {
+  const code = char.charCodeAt(0);
+  if (code >= 0xff01 && code <= 0xff5e) return String.fromCharCode(code - 0xfee0);
+  if (code === 0x3000) return ' ';
+  return char;
+}
+
 class App {
   private storage: UserProgress;
   private keyboard: KeyboardRenderer | null = null;
@@ -774,8 +785,9 @@ class App {
       const data = inputEvent.data;
       if (data) {
         for (const char of data) {
-          if (char !== ' ') {
-            this.game.handleChar(char.toLowerCase());
+          const ch = normalizeInputChar(char);
+          if (ch !== ' ') {
+            this.game.handleChar(ch.toLowerCase());
           }
         }
       }
@@ -1060,8 +1072,9 @@ class App {
       const data = inputEvent.data;
       if (data) {
         for (const char of data) {
-          if (char !== ' ') {
-            this.extraGame.handleChar(char.toLowerCase());
+          const ch = normalizeInputChar(char);
+          if (ch !== ' ') {
+            this.extraGame.handleChar(ch.toLowerCase());
           }
         }
       }
