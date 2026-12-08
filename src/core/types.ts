@@ -312,6 +312,32 @@ export interface AsciiArtwork {
   lines: string[];
   /** 难度序号 1–10（画廊顺序即难度递进） */
   difficulty: number;
+  /** 创作工坊格子像素宽（可选；游玩时据此自适应缩放，缺省用内置 12px） */
+  cellSize?: number;
+  /** 创作者展示名（发布作品才有） */
+  author?: string;
+  /** 创作者用户 id（发布作品才有，用于删除权限判定） */
+  authorId?: string;
+  /** 发布时间戳（发布作品才有） */
+  publishedAt?: number;
+}
+
+/** 创作工坊草稿（按用户隔离存储，PLAN §16） */
+export interface AsciiDraft {
+  id: string;
+  name: string;
+  /** 等宽行矩阵（已按配置行/列裁剪对齐） */
+  lines: string[];
+  /** 格子像素宽 */
+  cellSize: number;
+  updatedAt: number;
+}
+
+/** 共享画廊条目（本机所有用户可见；发布时必填作者元数据） */
+export interface AsciiGalleryEntry extends AsciiArtwork {
+  author: string;
+  authorId: string;
+  publishedAt: number;
 }
 
 /** 字符艺术画游戏状态（PLAN §15.3） */

@@ -16,7 +16,7 @@
 import { GameEngine, type GameEngineOptions } from './game-engine.js';
 import { ParticleSystem } from '../render/particle-system.js';
 import { alpha, type CanvasPalette } from '../render/theme.js';
-import { ASCII_ARTWORKS, asciiArtForLevel } from './ascii-art.js';
+import { ASCII_ARTWORKS } from './ascii-art.js';
 import type { AsciiArtwork, AsciiState } from '../core/types.js';
 
 // ── 常量（导出供测试标定）─────────────────────────────────────────────────────
@@ -66,13 +66,24 @@ export type AsciiSfx = 'key' | 'error' | 'line' | 'levelup' | 'heal' | 'start' |
 export interface AsciiArtOptions extends GameEngineOptions {
   rng?: () => number;
   onSfx?: (name: AsciiSfx) => void;
+  /** 自定义画廊（创作工坊试玩/玩他人作品）；缺省用内置 10 幅 */
+  artworks?: AsciiArtwork[];
+  /** 通关所需完成幅数（自定义单幅试玩传 1）；缺省 ARTWORKS_TO_WIN */
+  artworksToWin?: number;
+}
+
+/** 从画廊按关卡序号循环取画（level 为 1-based） */
+function pickArtwork(list: AsciiArtwork[], level: number): AsciiArtwork {
+  const n = list.length;
+  const idx = (((level - 1) % n) + n) % n;
+  return list[idx];
 }
 
 export class AsciiArtGame extends GameEngine<AsciiState> {
   private readonly rng: () => number;
   private readonly sfx?: (name: AsciiSfx) => void;
   private readonly particles: ParticleSystem;
-  private artwork: AsciiArtwork;
+  private artwork!: AsciiArtwork;
   /** 最近点亮时间戳表（row*100+col → frameNow），纯表现层不进 state */
   private readonly litAt = new Map<number, number>();
   /** 已发放的最大连击里程碑（防退格回落再涨回重复刷分） */
@@ -81,6 +92,12 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
   private frameNow = 0;
   private originX = 0;
   private originY = 0;
+  /** 实际格子宽/高与字号（computeLayout 按 cellSize 与画布自适应缩放） */
+  private cellW = CELL_W;
+  private cellH = CELL_H;
+  private artFont = ART_FONT;
+  private readonly gallery: AsciiArtwork[];
+  private readonly toWin: number;
 
   constructor(
     canvasId: string,
@@ -92,15 +109,16 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     this.rng = options.rng ?? Math.random;
     this.sfx = options.onSfx;
     this.particles = new ParticleSystem({ rng: this.rng });
-    // createState 已由 super() 选好画作；此处同步表现层布局
-    this.artwork = asciiArtForLevel(this.startingLevel);
-    this.computeLayout();
+    this.gallery = options.artworks ?? ASCII_ARTWORKS;
+    this.toWin = options.artworksToWin ?? ARTWORKS_TO_WIN;
+    // createState 已由 super() 选好默认画作；此处按实际画廊同步表现层与状态
+    this.applyArtwork(pickArtwork(this.gallery, this.startingLevel));
   }
 
   // ── 生命周期 ─────────────────────────────────────────────────────────────
 
   protected createState(): AsciiState {
-    const art = asciiArtForLevel(this.startingLevel);
+    const art = pickArtwork(ASCII_ARTWORKS, this.startingLevel);
     return {
       ...this.createBaseState(),
       lives: INITIAL_INK,
@@ -136,9 +154,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     this.litAt.clear();
     this.milestoneAwarded = 0;
     this.lastUpdateAt = -1;
-    this.artwork = asciiArtForLevel(this.startingLevel);
-    this.computeLayout();
-    this.layers.invalidate();
+    this.applyArtwork(pickArtwork(this.gallery, this.startingLevel));
   }
 
   /** 装裱间奏期间不接受输入（门控不依赖真实时钟，仅看 state 标志） */
@@ -227,7 +243,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     s.lives = s.ink;
     s.lineFlashAt = this.frameNow;
     this.sfx?.('line');
-    const y = this.originY + (s.lineIndex - 1) * CELL_H + CELL_H / 2;
+    const y = this.originY + (s.lineIndex - 1) * this.cellH + this.cellH / 2;
     this.particles.ring(CANVAS_W / 2, y, this.getPalette().accent, 30, 360);
     if (s.lineIndex >= this.artwork.lines.length) {
       this.completeArtwork();
@@ -244,7 +260,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     this.sfx?.('levelup');
     this.particles.burst(CANVAS_W / 2, CANVAS_H / 2 - 30, 'levelup', 1.6);
     this.addEffect(CANVAS_W / 2, ART_TOP + 40, `装裱完成  +${ART_SCORE}`);
-    if (s.levelsCleared >= ARTWORKS_TO_WIN) {
+    if (s.levelsCleared >= this.toWin) {
       s.victory = true;
       this.gameOver();
       return;
@@ -255,24 +271,26 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
   /** 装裱间奏结束：加载下一幅（循环画廊） */
   private loadNextArtwork(): void {
     const s = this.state;
-    const ordinal =
-      ((((this.startingLevel - 1 + s.levelsCleared) % ASCII_ARTWORKS.length) +
-        ASCII_ARTWORKS.length) %
-        ASCII_ARTWORKS.length) +
-      1;
-    this.artwork = asciiArtForLevel(ordinal);
-    this.computeLayout();
+    const ordinal = this.startingLevel + s.levelsCleared;
+    this.applyArtwork(pickArtwork(this.gallery, ordinal));
     this.litAt.clear();
-    s.artworkId = this.artwork.id;
-    s.artworkName = this.artwork.name;
+    s.level = ordinal;
+    this.emitUpdate();
+  }
+
+  /** 切换画作：同步状态进度字段 + 表现层布局 + 分层缓存失效 */
+  private applyArtwork(art: AsciiArtwork): void {
+    this.artwork = art;
+    const s = this.state;
+    s.artworkId = art.id;
+    s.artworkName = art.name;
+    s.totalLines = art.lines.length;
     s.lineIndex = 0;
     s.charIndex = 0;
     s.linesDone = 0;
-    s.totalLines = this.artwork.lines.length;
     s.litChars = 0;
-    s.level = ordinal;
+    this.computeLayout();
     this.layers.invalidate();
-    this.emitUpdate();
   }
 
   protected gameOver(): void {
@@ -305,7 +323,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
   protected draw(): void {
     const pal = this.getPalette();
     const ctx = this.beginFrame((c) => this.paintStatic(c, pal));
-    ctx.font = ART_FONT;
+    ctx.font = this.artFont;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     this.drawLit(ctx, pal);
@@ -336,7 +354,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     ctx.lineWidth = 1;
     ctx.strokeRect(11, 11, CANVAS_W - 22, CANVAS_H - 22);
     // 蓝图稿：全部字符极淡常驻（余光可预读后续行）
-    ctx.font = ART_FONT;
+    ctx.font = this.artFont;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = alpha(pal.muted, 0.16);
@@ -380,14 +398,14 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     const s = this.state;
     if (s.lineIndex >= this.artwork.lines.length) return; // 装裱间奏无当前行
     const line = this.artwork.lines[s.lineIndex];
-    const rowY = this.originY + s.lineIndex * CELL_H;
-    const artW = line.length * CELL_W;
+    const rowY = this.originY + s.lineIndex * this.cellH;
+    const artW = line.length * this.cellW;
     // 行底衬
     ctx.fillStyle = alpha(pal.accentSoft, 0.1);
-    ctx.fillRect(this.originX - 6, rowY, artW + 12, CELL_H);
+    ctx.fillRect(this.originX - 6, rowY, artW + 12, this.cellH);
     // 行首标记
     ctx.fillStyle = pal.accent;
-    ctx.fillText('▶', this.originX - 16, rowY + CELL_H / 2);
+    ctx.fillText('▶', this.originX - 16, rowY + this.cellH / 2);
     // 待输入字符（中亮，比蓝图亮一档）
     ctx.fillStyle = alpha(pal.ink, 0.85);
     for (let col = s.charIndex; col < line.length; col++) {
@@ -400,7 +418,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     if (Math.floor(this.frameNow / 400) % 2 === 0) {
       const c = this.cellCenter(s.lineIndex, s.charIndex);
       ctx.fillStyle = alpha(pal.accent, 0.3);
-      ctx.fillRect(c.x - CELL_W / 2, c.y - CELL_H / 2, CELL_W, CELL_H);
+      ctx.fillRect(c.x - this.cellW / 2, c.y - this.cellH / 2, this.cellW, this.cellH);
       const expected = line[s.charIndex];
       ctx.fillStyle = pal.accent;
       ctx.fillText(expected === ' ' ? '␣' : expected, c.x, c.y);
@@ -417,7 +435,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     ctx.font = '12px "Courier New", monospace';
     ctx.fillStyle = pal.muted;
     const lineNo = Math.min(s.lineIndex + 1, s.totalLines);
-    ctx.fillText(`第 ${s.level}/10 幅 · 行 ${lineNo}/${s.totalLines}`, 130, 24);
+    ctx.fillText(`第 ${s.level}/${this.toWin} 幅 · 行 ${lineNo}/${s.totalLines}`, 130, 24);
     // 墨水条
     const barX = 360;
     const barW = 120;
@@ -441,7 +459,7 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
     ctx.strokeStyle = alpha(pal.muted, 0.3);
     ctx.lineWidth = 1;
     ctx.strokeRect(12, top, CANVAS_W - 24, STRIP_H - 12);
-    ctx.font = ART_FONT;
+    ctx.font = this.artFont;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const cy = top + (STRIP_H - 12) / 2;
@@ -451,18 +469,18 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
       return;
     }
     const line = this.artwork.lines[s.lineIndex];
-    const stripW = line.length * CELL_W;
-    const startX = (CANVAS_W - stripW) / 2 + CELL_W / 2;
+    const stripW = line.length * this.cellW;
+    const startX = (CANVAS_W - stripW) / 2 + this.cellW / 2;
     for (let col = 0; col < line.length; col++) {
       const ch = line[col];
-      const x = startX + col * CELL_W;
+      const x = startX + col * this.cellW;
       if (col < s.charIndex) {
         ctx.fillStyle = pal.success;
         ctx.fillText(ch === ' ' ? '·' : ch, x, cy);
       } else if (col === s.charIndex) {
         if (Math.floor(this.frameNow / 400) % 2 === 0) {
           ctx.fillStyle = alpha(pal.accent, 0.3);
-          ctx.fillRect(x - CELL_W / 2, cy - CELL_H / 2, CELL_W, CELL_H);
+          ctx.fillRect(x - this.cellW / 2, cy - this.cellH / 2, this.cellW, this.cellH);
         }
         ctx.fillStyle = pal.accent;
         ctx.fillText(ch === ' ' ? '␣' : ch, x, cy);
@@ -542,14 +560,23 @@ export class AsciiArtGame extends GameEngine<AsciiState> {
   private computeLayout(): void {
     const cols = Math.max(...this.artwork.lines.map((l) => l.length));
     const rows = this.artwork.lines.length;
-    this.originX = Math.round((CANVAS_W - cols * CELL_W) / 2);
-    this.originY = Math.round(ART_TOP + (ART_BOTTOM - ART_TOP - rows * CELL_H) / 2);
+    const baseW = this.artwork.cellSize ?? CELL_W;
+    const baseH = Math.round(baseW * 1.5);
+    const availW = CANVAS_W - 24;
+    const availH = ART_BOTTOM - ART_TOP;
+    // 自定义大格子/大行列时等比缩放到画布内（内置画作 scale=1 保持原布局）
+    const scale = Math.min(1, availW / (cols * baseW), availH / (rows * baseH));
+    this.cellW = baseW * scale;
+    this.cellH = baseH * scale;
+    this.artFont = `${Math.max(8, Math.round(this.cellW * 1.1667))}px "Courier New", monospace`;
+    this.originX = Math.round((CANVAS_W - cols * this.cellW) / 2);
+    this.originY = Math.round(ART_TOP + (availH - rows * this.cellH) / 2);
   }
 
   private cellCenter(row: number, col: number): { x: number; y: number } {
     return {
-      x: this.originX + col * CELL_W + CELL_W / 2,
-      y: this.originY + row * CELL_H + CELL_H / 2,
+      x: this.originX + col * this.cellW + this.cellW / 2,
+      y: this.originY + row * this.cellH + this.cellH / 2,
     };
   }
 

@@ -19,6 +19,11 @@ const ALLOWED_CHARS = new Set(
   'abcdefghijklmnopqrstuvwxyz0123456789 -=[]\\;\',./~!@#$%^&*()_+{}|:"<>?'.split('')
 );
 
+/** 单字符是否属于可输入字符集（创作工坊净化复用，避免与数据漂移） */
+export function isAllowedArtChar(ch: string): boolean {
+  return ALLOWED_CHARS.has(ch);
+}
+
 /** 原始画作定义（行宽未对齐，由 normalizeArtwork 统一 padEnd） */
 interface RawArtwork {
   id: string;

@@ -363,3 +363,71 @@ describe('AsciiArtGame 门控与帧内计时', () => {
     expect(g.s.effects.length).toBe(0);
   });
 });
+
+// ── 创作工坊：自定义画廊 + cellSize 自适应（PLAN §16）─────────────────────
+
+function makeCustomGame(artworks: AsciiArtwork[], toWin: number): TestAsciiArt {
+  document.body.innerHTML = '<canvas id="ascii-canvas" width="520" height="520"></canvas>';
+  const canvas = document.getElementById('ascii-canvas') as HTMLCanvasElement;
+  vi.spyOn(canvas, 'getContext').mockReturnValue(createMockCtx());
+  const g = new TestAsciiArt('ascii-canvas', vi.fn(), vi.fn(), {
+    rng: () => 0.5,
+    artworks,
+    artworksToWin: toWin,
+  });
+  g.forceRunning();
+  g.tick(0);
+  return g;
+}
+
+const cellOf = (g: TestAsciiArt): { w: number; h: number } => {
+  const o = g as unknown as { cellW: number; cellH: number };
+  return { w: o.cellW, h: o.cellH };
+};
+
+describe('AsciiArtGame 自定义画廊与自适应布局', () => {
+  const custom = (id: string, lines: string[], cellSize?: number): AsciiArtwork => ({
+    id,
+    name: id,
+    lines,
+    difficulty: 0,
+    ...(cellSize ? { cellSize } : {}),
+  });
+
+  it('单幅自定义画廊完成即胜利（artworksToWin=1）', () => {
+    const g = makeCustomGame([custom('c1', ['ab', 'cd'])], 1);
+    expect(g.s.artworkId).toBe('c1');
+    expect(g.s.totalLines).toBe(2);
+    typeArtwork(g);
+    expect(g.s.levelsCleared).toBe(1);
+    expect(g.s.victory).toBe(true);
+  });
+
+  it('多幅自定义画廊循环加载，达 toWin 才胜利', () => {
+    const g = makeCustomGame([custom('c1', ['ab']), custom('c2', ['cd'])], 2);
+    typeArtwork(g);
+    expect(g.s.victory).toBeFalsy();
+    const until = g.s.artRevealUntil as number;
+    g.tick(until);
+    expect(g.s.artworkId).toBe('c2');
+    typeArtwork(g);
+    expect(g.s.victory).toBe(true);
+  });
+
+  it('大格子大行列等比缩放到画布内', () => {
+    const lines = Array.from({ length: 24 }, () => 'x'.repeat(40));
+    const g = makeCustomGame([custom('big', lines, 24)], 1);
+    const { w, h } = cellOf(g);
+    expect(w).toBeLessThan(24);
+    expect(w).toBeGreaterThan(0);
+    expect(40 * w).toBeLessThanOrEqual(496);
+    expect(24 * h).toBeLessThanOrEqual(394);
+  });
+
+  it('内置画作默认布局保持 12×18 不变', () => {
+    const g = makeGame(1);
+    const { w, h } = cellOf(g);
+    expect(w).toBe(12);
+    expect(h).toBe(18);
+  });
+});

@@ -286,3 +286,19 @@
 - 接线：`main.ts`（`extraGame: TankBattleGame | AsciiArtGame`、`createExtraGame` 分支、`onExtraGameUpdate`/`onExtraGameOver` 按 `'ink' in state` 收窄、`syncExtraHudLabels` 切换 HUD 标签与提示、`Ctrl+Shift+2`、`TankControls.isActive` 加坦克模式门控、设置读写校验加 ascii）；`index.html`（HUD label 加 id、ascii option、tip id、帮助节）；`stats-view.ts` 加 `ascii: '字符艺术画'`。
 
 **验证**：format / lint / test（**27 文件 593 例全绿**）/ build 四道门全绿；本地 no-store 服务器浏览器实测产物新鲜（`dist/games/ascii-art-game.js` transferSize>0、main.js 含 ascii 接线、index.html 含字符艺术画选项）。用户试玩反馈「太好玩了」，发版 v0.7.0。
+
+## 10. 创作工坊（字符艺术画第三模式）交付记录
+
+**需求**：用户要求「艺术画加一关，自由创作自己的字符画，设定格子大小和行列数，能保存、能发布让别人看」。经 AskUserQuestion 确认口径：发布=仅本地共享画廊（同机所有用户可见可玩、仅作者可删）；编辑器=等宽文本自由编辑+实时预览。
+
+**交付清单**：
+
+- `types.ts`：AsciiArtwork 加可选 cellSize/author/authorId/publishedAt；新增 AsciiDraft / AsciiGalleryEntry。
+- `ascii-studio.ts`（新）：配置校验/文本净化/构造画作纯函数 + AsciiStudioStore（草稿按用户隔离、画廊本机共享、仅作者可删）+ AsciiStudio（自建 DOM/注入 scoped 样式/实时预览/保存/发布/试玩/草稿与画廊列表）；`ascii-studio.test.ts` 22 例。
+- `ascii-art-game.ts`：AsciiArtOptions 加 artworks/artworksToWin；gallery/toWin + applyArtwork 统一换画；computeLayout 按 cellSize 等比自适应（内置保持 12×18）；新增自定义画廊/自适应布局 4 例。
+- `ascii-art.ts`：导出 isAllowedArtChar 供工坊净化复用。
+- `main.ts`：mode 加 'studio'、Ctrl+Shift+3、syncExtraModeVisibility（隐藏游戏区+禁用 extraInput 防抢焦点）、focusExtraInput/extra keydown/全局 Enter 加 studio 门控、playCustomArtwork 单幅试玩、read/load 校验加 studio、用户切换刷新工坊。
+
+**约束与规避**：storage.ts / index.html 遭 IDE 旧会话待审锁，故存储独立成 AsciiStudioStore、DOM/样式由 JS 自建注入（不碰被锁文件）；注入 `#panel-extra [hidden]{display:none!important}` 修正 .game-info/.game-controls 的 display:flex 覆盖 hidden 属性（浏览器冒烟发现并复核修复）。
+
+**验证**：format / lint / test（**28 文件 619 例全绿**）/ build 四道门全绿；浏览器端到端冒烟：切工坊→编辑持焦→预览非空→保存草稿→发布画廊→切用户验证共享/隔离→试玩自定义作品计数递增，控制台零报错；隐藏修复定向复核 5 项全过；精修后视觉复核（控制区层级/实时读数/网格导引/语义按钮色/主题滚动条）无重叠裁剪报错。随 v0.8.0 发版（feat + chore(release) 两提交，tag 打在 chore）。

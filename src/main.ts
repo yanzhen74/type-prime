@@ -6,6 +6,7 @@ import { ZombieTypingGame } from './games/zombie-typing-game.js';
 import { TankBattleGame } from './games/tank-battle-game.js';
 import { TankControls } from './games/tank-controls.js';
 import { AsciiArtGame } from './games/ascii-art-game.js';
+import { AsciiStudio, AsciiStudioStore } from './games/ascii-studio.js';
 import { TypingEngine } from './core/input.js';
 import { TrainPanel } from './train/train-panel.js';
 import { VocabularyBank } from './vocab/vocabulary.js';
@@ -14,7 +15,7 @@ import { VocabPanel } from './vocab/vocab-panel.js';
 import { Dialog } from './core/dialog.js';
 import { SoundManager, type GameSfx } from './games/sound-manager.js';
 import { ThemeManager, isThemeName } from './render/theme.js';
-import type { GameBaseState, TankState, AsciiState } from './core/types.js';
+import type { GameBaseState, TankState, AsciiState, AsciiArtwork } from './core/types.js';
 
 /** 游戏难度设置（持久化到 localStorage） */
 interface GameSettings {
@@ -39,8 +40,8 @@ const DEFAULT_GAME_SETTINGS: GameSettings = {
 
 /** 扩展游戏设置（持久化到 localStorage；坦克大战 / 字符艺术画） */
 interface ExtraGameSettings {
-  /** 扩展游戏模式：坦克大战 / 字符艺术画 */
-  mode: 'tank' | 'ascii';
+  /** 扩展游戏模式：坦克大战 / 字符艺术画 / 创作工坊 */
+  mode: 'tank' | 'ascii' | 'studio';
   startingLevel: number;
 }
 
@@ -55,6 +56,7 @@ const DEFAULT_EXTRA_GAME_SETTINGS: ExtraGameSettings = {
 const EXTRA_GAME_MODE_CODES: Record<string, ExtraGameSettings['mode']> = {
   Digit1: 'tank',
   Digit2: 'ascii',
+  Digit3: 'studio',
 };
 
 /** Ctrl+Shift+数字 → 游戏模式（用 e.code 避开 Shift 改变 e.key 的布局差异） */
@@ -173,6 +175,11 @@ class App {
   private extraBtnReset = document.getElementById('extra-btn-reset') as HTMLButtonElement;
   /** 缓存最近一帧扩展游戏状态（游戏结束写回统计用；引用为引擎内部活对象） */
   private lastExtraState: TankState | AsciiState | null = null;
+  /** 创作工坊（第三模式）：DOM 自建，存储独立于 UserProgress */
+  private studio: AsciiStudio;
+  private readonly studioStore: AsciiStudioStore;
+  /** 试玩自定义作品时暂存，createExtraGame 消费后清空 */
+  private pendingCustomArt: AsciiArtwork | null = null;
   /** 本局开始时间戳（写回 GameSession.duration） */
   private extraGameStartedAt = 0;
 
@@ -233,8 +240,19 @@ class App {
         this.extraGameModeSelect.value === 'tank',
     });
     this.extraControls.attach();
+    this.studioStore = new AsciiStudioStore(() => {
+      const u = this.storage.getCurrentUser();
+      return u ? { id: u.id, name: u.name } : undefined;
+    });
+    this.studio = new AsciiStudio({
+      store: this.studioStore,
+      getPalette: this.theme.provider(),
+      onPlay: (art) => this.playCustomArtwork(art),
+      onToast: (msg) => this.flashExtraSettingHint(msg),
+    });
     this.extraGame = this.createExtraGame(extraSettings);
     this.extraGame.redraw(); // 初始棋盘预览（未开始也绘制地图 + HUD）
+    this.syncExtraModeVisibility(extraSettings.mode);
 
     this.helpModal = document.getElementById('help-modal');
 
@@ -300,6 +318,7 @@ class App {
       this.storage.setCurrentUser(this.userSelect.value);
       this.renderRank();
       this.vocabPanel.refresh();
+      this.studio.refresh();
       this.resetTrainPanel();
       this.releaseUserControlFocus();
     });
@@ -847,7 +866,7 @@ class App {
   }
 
   private focusExtraInput(): void {
-    if (this.isExtraPanelActive()) {
+    if (this.isExtraPanelActive() && this.extraGameModeSelect.value !== 'studio') {
       this.extraInput.focus();
     }
   }
@@ -855,12 +874,15 @@ class App {
   /** 按扩展设置构造对应模式实例（注入方向键通道与音效/主题回调） */
   private createExtraGame(settings: ExtraGameSettings): TankBattleGame | AsciiArtGame {
     const onGameOver = (score: number) => this.onExtraGameOver(score);
-    if (settings.mode === 'ascii') {
+    if (settings.mode === 'ascii' || settings.mode === 'studio') {
       const onUpdate = (state: AsciiState) => this.onExtraGameUpdate(state);
+      const custom = this.pendingCustomArt;
+      this.pendingCustomArt = null;
       return new AsciiArtGame('extra-game-canvas', onUpdate, onGameOver, {
         startingLevel: settings.startingLevel,
         onSfx: this.gameSfxHandler(),
         getPalette: this.theme.provider(),
+        ...(custom ? { artworks: [custom], artworksToWin: 1 } : {}),
       });
     }
     const onUpdate = (state: TankState) => this.onExtraGameUpdate(state);
@@ -927,7 +949,46 @@ class App {
     this.extraControls.clear();
     this.extraGame = this.createExtraGame(settings);
     this.syncExtraHudLabels(settings.mode);
+    this.syncExtraModeVisibility(settings.mode);
     this.extraGame.redraw();
+  }
+
+  /** 创作工坊可见性：studio 隐藏游戏区并禁用扩展输入框（防抢焦点），其余模式反之 */
+  private syncExtraModeVisibility(mode: ExtraGameSettings['mode']): void {
+    const studio = mode === 'studio';
+    const panel = document.getElementById('panel-extra');
+    const root = document.getElementById('ascii-studio');
+    if (root) root.hidden = !studio;
+    if (panel) {
+      for (const sel of ['.game-info', '.game-controls']) {
+        const el = panel.querySelector(sel) as HTMLElement | null;
+        if (el) el.hidden = studio;
+      }
+    }
+    const canvas = document.getElementById('extra-game-canvas') as HTMLElement | null;
+    if (canvas) canvas.hidden = studio;
+    const tip = document.getElementById('extra-game-tip');
+    if (tip) tip.hidden = studio;
+    const level = document.getElementById('extra-start-level');
+    if (level) {
+      (level as HTMLElement).hidden = studio;
+      const label = level.previousElementSibling as HTMLElement | null;
+      if (label && label.tagName === 'LABEL') label.hidden = studio;
+    }
+    this.extraInput.disabled = studio;
+    if (studio) {
+      this.extraGame.reset();
+      this.studio.refresh();
+    }
+  }
+
+  /** 试玩/玩他人作品：切到 ascii 模式并以单幅自定义画廊开局 */
+  private playCustomArtwork(art: AsciiArtwork): void {
+    this.pendingCustomArt = art;
+    this.extraGameModeSelect.value = 'ascii';
+    this.handleExtraSettingChange();
+    this.sound.unlock();
+    this.startExtraGame();
   }
 
   /** Ctrl+Shift+1/2：切换扩展游戏（坦克大战 / 字符艺术画） */
@@ -987,7 +1048,7 @@ class App {
         const parsed = JSON.parse(raw) as Partial<ExtraGameSettings>;
         return {
           mode:
-            parsed.mode === 'tank' || parsed.mode === 'ascii'
+            parsed.mode === 'tank' || parsed.mode === 'ascii' || parsed.mode === 'studio'
               ? parsed.mode
               : DEFAULT_EXTRA_GAME_SETTINGS.mode,
           startingLevel: this.clampStartingLevel(parsed.startingLevel),
@@ -1027,7 +1088,10 @@ class App {
 
   private readExtraSettings(): ExtraGameSettings {
     return {
-      mode: this.extraGameModeSelect.value === 'ascii' ? 'ascii' : DEFAULT_EXTRA_GAME_SETTINGS.mode,
+      mode:
+        this.extraGameModeSelect.value === 'ascii' || this.extraGameModeSelect.value === 'studio'
+          ? (this.extraGameModeSelect.value as ExtraGameSettings['mode'])
+          : DEFAULT_EXTRA_GAME_SETTINGS.mode,
       startingLevel: this.clampStartingLevel(this.extraStartLevel.value),
     };
   }
@@ -1044,6 +1108,8 @@ class App {
     // 方向键移动由 TankControls（window 级、面板门控）接管；此处只处理字符类按键。
     window.addEventListener('keydown', (e) => {
       if (!this.isExtraPanelActive()) return;
+      // 创作工坊：键盘交给 textarea/控件，不做游戏字符分发
+      if (this.extraGameModeSelect.value === 'studio') return;
 
       if (e.key === 'Backspace') {
         e.preventDefault();
@@ -1378,7 +1444,11 @@ class App {
             this.focusGameInput();
             return;
           }
-          if (this.isExtraPanelActive() && !this.extraGame.isRunning()) {
+          if (
+            this.isExtraPanelActive() &&
+            this.extraGameModeSelect.value !== 'studio' &&
+            !this.extraGame.isRunning()
+          ) {
             e.preventDefault();
             e.stopPropagation();
             this.sound.unlock();

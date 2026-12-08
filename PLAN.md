@@ -1093,3 +1093,27 @@ type-prime/
 5. main.ts：ExtraGameSettings.mode 联合 `'tank'|'ascii'`、EXTRA_GAME_MODE_CODES 加 Digit2、extraGame 联合类型、createExtraGame 分支、read/loadExtraSettings 模式校验、HUD label/提示文案按模式切换、onExtraGameOver 按状态类型分支 recordSession（mode:'ascii'）、TankControls.isActive 加 `mode==='tank'` 门控（ascii 模式放行裸方向键）。
 6. stats-view.ts：SESSION_MODE_LABELS 加 `ascii: '字符艺术画'`。
 7. 设置变更/模式切换一律重建实例（先 reset 旧实例停循环）；起始关卡对 ascii 语义 = 起始画作序号。
+
+## 16. 创作工坊（字符艺术画第三模式：自由创作 + 保存 + 本地共享画廊）
+
+### 16.1 需求与口径
+
+- 用户要求在字符艺术画基础上「加一关」：自由创作自己的字符画，可设定格子大小与行/列数，能保存、能发布让别人看。
+- 经确认口径：**发布 = 仅本地共享画廊**（本机所有用户可见可玩，仅作者可删；无后端、不做跨设备分享）；**编辑器 = 等宽文本自由编辑**（monospace textarea + 实时画布预览，格子大小影响预览/游玩缩放）。
+
+### 16.2 模块与存储
+
+- `src/games/ascii-studio.ts`：纯函数 `validateStudioConfig`(行 4–24 / 列 4–40 / 格子 8–24px)、`sanitizeStudioLines`(小写化、非法字符置空格、裁剪 rows×cols、padEnd)、`buildStudioArtwork`；`AsciiStudioStore`(注入 getOwner，草稿键 `typeprime_ascii_drafts_<userId>` 按用户隔离、画廊键 `typeprime_ascii_gallery` 本机共享、仅作者可删)；`AsciiStudio`(自建 DOM + 注入 scoped 样式 + 预览渲染 + 保存/发布/试玩/草稿与画廊列表)。
+- 存储独立成 AsciiStudioStore 而不改 UserProgress（规避 storage.ts 待审锁且旧数据天然兼容）；DOM/样式由 JS 自建注入（规避 index.html/style.css 待审锁），复用 style.css 主题变量与 .game-tip 组件类。
+- types.ts：AsciiArtwork 加可选 `cellSize/author/authorId/publishedAt`；新增 `AsciiDraft`、`AsciiGalleryEntry`。
+
+### 16.3 游玩自定义作品
+
+- AsciiArtOptions 加 `artworks?` / `artworksToWin?`；AsciiArtGame 内部 gallery/toWin 字段 + `applyArtwork` 统一换画；`computeLayout` 按 `artwork.cellSize` 与画布可用区等比缩放（内置画作 scale=1 保持 12×18 原布局），cellW/cellH/artFont 实例化替换原常量。
+- 试玩/玩他人作品：main.ts `playCustomArtwork` 暂存 pendingCustomArt → 切 ascii 模式 → createExtraGame 消费为 `artworks:[art], artworksToWin:1` 单幅开局。
+
+### 16.4 接线触点
+
+1. main.ts：ExtraGameSettings.mode 加 `'studio'`、EXTRA_GAME_MODE_CODES 加 Digit3、studio/studioStore/pendingCustomArt 字段、`syncExtraModeVisibility`(studio 隐藏游戏区 + 禁用 extraInput 防抢焦点)、focusExtraInput/extra keydown/全局 Enter 均加 studio 门控、read/loadExtraSettings 校验加 studio、用户切换刷新 studio。
+2. ascii-studio.ts 自建 DOM 追加到 #panel-extra 并补 mode option 与 Ctrl+Shift+1/2/3 标注；注入 `#panel-extra [hidden]{display:none!important}` 修正 .game-info/.game-controls 的 display:flex 覆盖 hidden 属性。
+3. 测试：ascii-studio.test.ts（配置/净化/存储隔离与权限/UI 交互）+ ascii-art-game.test.ts 自定义画廊与自适应布局用例。
