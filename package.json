@@ -1,7 +1,7 @@
 {
   "name": "type-prime",
-  "version": "0.7.0",
-  "description": "Type Prime（打字基本法）— a browser-based touch-typing fundamentals trainer: graded finger training, vocabulary & article practice, spaced-repetition review, and typing games (word drop, shooter, zombie, tank battle & ASCII art).",
+  "version": "0.8.0",
+  "description": "Type Prime（打字基本法）— a browser-based touch-typing fundamentals trainer: graded finger training, vocabulary & article practice, spaced-repetition review, and typing games (word drop, shooter, zombie, tank battle, ASCII art & creation studio with local shared gallery).",
   "type": "module",
   "scripts": {
     "build": "tsc",
